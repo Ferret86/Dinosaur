@@ -13,6 +13,8 @@ Aufruf:  python dino_blender.py --stage 8 --out renders/dino_stage8_raw.png
 import sys, math, argparse, os
 import numpy as np
 import bpy, bmesh
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dino_geo as G
 from mathutils import Vector, Euler, Quaternion
 
 # --------------------------------------------------------------------------
@@ -32,144 +34,8 @@ def smoothstep(a, b, x):
 
 
 # --------------------------------------------------------------------------
-# Geometrie: Kopf + Hals als „Loft" elliptischer (super-elliptischer) Querschnitte
+# Mesh-Helfer (die eigentliche Form steckt in dino_geo.py)
 # --------------------------------------------------------------------------
-# x = vorwärts (Schnauze bei +x), z = oben, y = seitlich (Kamera sieht die -y Seite)
-STATIONS = np.array([
-    # x      zc     hw     hh     p
-    [3.37,  0.00,  0.035, 0.05,  2.0],
-    [3.34,  0.00,  0.17,  0.22,  2.1],
-    [3.22,  0.02,  0.30,  0.36,  2.3],
-    [3.00,  0.10,  0.41,  0.52,  2.4],
-    [2.70,  0.22,  0.51,  0.68,  2.5],
-    [2.30,  0.35,  0.63,  0.86,  2.5],
-    [1.70,  0.42,  0.77,  1.03,  2.6],
-    [1.30,  0.47,  0.83,  1.07,  2.6],
-    [0.60,  0.55,  0.86,  1.15,  2.6],
-    [-0.30, 0.38,  0.90,  1.30,  2.6],
-    [-1.20, 0.00,  0.98,  1.50,  2.6],
-    [-2.00, -0.50, 1.08,  1.62,  2.6],
-    [-3.00, -1.10, 1.25,  1.90,  2.6],
-    [-5.00, -2.00, 1.65,  2.50,  2.6],
-    [-8.00, -3.40, 2.20,  3.30,  2.6],
-])
-
-
-def catmull(arr, n):
-    P = np.vstack([2 * arr[0] - arr[1], arr, 2 * arr[-1] - arr[-2]])
-    out = []
-    for i in range(n):
-        t = i * (len(arr) - 1) / (n - 1)
-        k = min(int(t), len(arr) - 2)
-        u = t - k
-        p0, p1, p2, p3 = P[k], P[k + 1], P[k + 2], P[k + 3]
-        out.append(0.5 * ((2 * p1) + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u ** 2
-                          + (-p0 + 3 * p1 - 3 * p2 + p3) * u ** 3))
-    return np.array(out)
-
-
-DENSE = catmull(STATIONS, 600)          # x absteigend
-_XS = DENSE[::-1, 0]
-
-
-def params(x):
-    return np.array([np.interp(x, _XS, DENSE[::-1, c]) for c in range(5)])
-
-
-def ring_pt(prm, a):
-    x, zc, hw, hh, p = prm
-    c, s = math.cos(a), math.sin(a)
-    e = 2.0 / p
-    return np.array([x, hw * math.copysign(abs(c) ** e, c), zc + hh * math.copysign(abs(s) ** e, s)])
-
-
-def surf(x, alpha, side=-1):
-    """Punkt + äußere Normale auf der Oberfläche. alpha: Höhenwinkel (0 = seitlich, +pi/2 = oben)."""
-    prm = params(x)
-    a = math.pi - alpha if side < 0 else alpha
-    p = ring_pt(prm, a)
-    p1 = ring_pt(params(x + 0.01), a)
-    p2 = ring_pt(prm, a + 0.01)
-    n = np.cross(p1 - p, p2 - p)
-    n = n / (np.linalg.norm(n) + 1e-9)
-    if np.dot(n, p - np.array([prm[0], 0, prm[1]])) < 0:
-        n = -n
-    return Vector(p), Vector(n)
-
-
-EYE_X, EYE_ALPHA = 1.30, 0.30
-
-
-def eye_point():
-    return surf(EYE_X, EYE_ALPHA, -1)
-
-
-def _bumps():
-    pe, ne = eye_point()
-    ey, ez = abs(pe.y), pe.z
-    return [
-        # (x, |y|, z, Radius, Amplitude)
-        (EYE_X, ey, ez, 0.33, -0.12),                       # Augenhöhle
-        (EYE_X + 0.15, ey * 0.80, ez + 0.52, 0.42, 0.12),   # Brauenwulst
-        (EYE_X + 0.95, ey * 0.55, ez + 0.52, 0.34, 0.07),
-        (0.55, 0.84, 0.15, 0.60, 0.075),                    # Jochbein / Wange
-        (-0.05, 0.84, -0.50, 0.55, 0.085),                  # Kieferwinkel
-        (2.60, 0.34, 0.90, 0.32, 0.05),                     # Nasenbein
-        (3.05, 0.40, 0.18, 0.22, 0.035),                    # Nasenrand
-        (3.15, 0.33, -0.12, 0.28, 0.04),                    # Oberlippe
-    ]
-
-
-def displace_points(V):
-    """Lokale Auswölbungen/Vertiefungen (beidseitig) auf beliebige Oberflächenpunkte anwenden."""
-    V = np.array(V, dtype=float).reshape(-1, 3)
-    prm = np.array([params(v[0]) for v in V])
-    out = V.copy(); out[:, 0] = 0; out[:, 2] = V[:, 2] - prm[:, 1]
-    out /= (np.linalg.norm(out, axis=1, keepdims=True) + 1e-9)
-    V0 = V.copy()
-    for (bx, by, bz, r, amp) in _bumps():
-        for sgn in (-1, 1):
-            c = np.array([bx, sgn * by, bz])
-            d = np.linalg.norm(V0 - c, axis=1)
-            V = V + out * (amp * np.exp(-(d / r) ** 2))[:, None]
-    for bx in (2.1, 2.4, 2.7):
-        c = np.array([bx, 0, params(bx)[1] + params(bx)[3]])
-        d = np.linalg.norm(V0 - c, axis=1)
-        V = V + out * (0.045 * np.exp(-(d / 0.22) ** 2))[:, None]
-    return V
-
-
-def surf2(x, alpha, side=-1):
-    """Wie surf(), aber auf der deformierten Oberfläche."""
-    p, n = surf(x, alpha, side)
-    q = displace_points([p])[0]
-    return Vector(q), n
-
-
-def build_loft(M=72, N=170):
-    S = catmull(STATIONS, N)
-    V = []
-    for st in S:
-        for j in range(M):
-            V.append(ring_pt(st, 2 * math.pi * j / M))
-    V = np.array(V)
-    F = []
-    for i in range(N - 1):
-        for j in range(M):
-            a = i * M + j
-            b = i * M + (j + 1) % M
-            F.append([a, b, b + M, a + M])
-    # Kappen
-    c0 = len(V); V = np.vstack([V, [S[0][0] + 0.015, 0, S[0][1]]])
-    c1 = len(V); V = np.vstack([V, [S[-1][0], 0, S[-1][1]]])
-    for j in range(M):
-        F.append([c0, (j + 1) % M, j])
-        F.append([c1, (N - 1) * M + j, (N - 1) * M + (j + 1) % M])
-
-    V = displace_points(V)
-    return V, F
-
-
 def tube_mesh(path, radii, nring=8):
     path = [Vector(p) for p in path]
     n = len(path)
@@ -193,44 +59,6 @@ def tube_mesh(path, radii, nring=8):
     for j in range(nring):
         faces.append([c0, (j + 1) % nring, j])
         faces.append([c1, (n - 1) * nring + j, (n - 1) * nring + (j + 1) % nring])
-    return verts, faces
-
-
-def horn_geo(P, D, L, R, bend=(0, 0, 0), nseg=12, nring=10, embed=0.22, tip=0.004):
-    """Gebogener, verjüngter Dorn. Liefert (verts, faces, t-Attribut)."""
-    P = Vector(P); D = Vector(D).normalized(); bend = Vector(bend)
-    ts = [-embed] + [i / nseg for i in range(nseg + 1)]
-    path, rad, tt = [], [], []
-    for t in ts:
-        tc = max(t, 0.0)
-        path.append(P + D * (t * L) + bend * (tc ** 2))
-        rad.append(R * 1.05 if t < 0 else max(R * (1 - tc) ** 0.8, tip))
-        tt.append(tc)
-    v, f = tube_mesh(path, rad, nring)
-    tattr = []
-    for i in range(len(path)):
-        tattr += [tt[i]] * nring
-    tattr += [tt[0], tt[-1]]
-    return v, f, tattr
-
-
-def torus_geo(center, normal, R, r, flat=0.55, Mu=48, Mv=12):
-    n = Vector(normal).normalized()
-    ref = Vector((0, 0, 1)) if abs(n.z) < 0.9 else Vector((1, 0, 0))
-    t1 = n.cross(ref).normalized(); t2 = n.cross(t1)
-    verts, faces = [], []
-    for i in range(Mu):
-        u = 2 * math.pi * i / Mu
-        radial = t1 * math.cos(u) + t2 * math.sin(u)
-        for j in range(Mv):
-            v = 2 * math.pi * j / Mv
-            rr = R + r * math.cos(v)
-            verts.append(Vector(center) + radial * rr + n * (r * flat * math.sin(v)))
-    for i in range(Mu):
-        for j in range(Mv):
-            a = i * Mv + j; b = i * Mv + (j + 1) % Mv
-            c = ((i + 1) % Mu) * Mv + (j + 1) % Mv; d = ((i + 1) % Mu) * Mv + j
-            faces.append([a, b, c, d])
     return verts, faces
 
 
@@ -367,7 +195,8 @@ def mat_simple(name, color, rough=0.6, emit=None, emit_s=0.0, metallic=0.0):
     return m
 
 
-def mat_skin(stage, eye):
+def mat_skin(stage):
+    """Schuppenhaut: Farbmasken kommen als Vertex-Attribute aus dino_geo, Schuppen als echte Displacement."""
     m = bpy.data.materials.new('Skin')
     nb = NB(m)
     out = nb.node('ShaderNodeOutputMaterial')
@@ -377,99 +206,91 @@ def mat_skin(stage, eye):
         nb.ins(bs, Base_Color=(0.55, 0.55, 0.55, 1), Roughness=0.7)
         return m
     if stage == 2:
-        nb.ins(bs, Base_Color=lin('#8a7658'), Roughness=0.65)
+        nb.ins(bs, Base_Color=lin('#9a8562'), Roughness=0.65)
         return m
+
+    def attr(name):
+        return nb.node('ShaderNodeAttribute', attribute_name=name).outputs['Fac']
 
     tc = nb.node('ShaderNodeTexCoord')
     P = tc.outputs['Object']
-    # leichte Verzerrung, damit die Schuppen nicht zu gleichmäßig sind
-    nz0 = nb.noise(P, 7.0, 2.0, 0.5)
+    nz0 = nb.noise(P, 5.0, 2.0, 0.5)
     off = nb.vmath('SUBTRACT', nz0.outputs['Color'], (0.5, 0.5, 0.5))
-    off = nb.vmath('SCALE', off.outputs[0], s=0.035)
+    off = nb.vmath('SCALE', off.outputs[0], s=0.03)
     pw = nb.vmath('ADD', P, off.outputs[0]).outputs[0]
+    X = nb._sep(P).outputs['X']
+    neck = nb.maprange(X, 0.9, -1.3, 0.0, 1.0)
+    fine = attr('fine')
 
-    X = nb._sep(P)
-    # Schuppengröße: fein am Kopf, grob am Hals
-    neck_mask = nb.maprange(X.outputs['X'], 1.2, -1.4, 0.0, 1.0)
-    edgeA = nb.voronoi(pw, 21.0, 'DISTANCE_TO_EDGE', 0.9).outputs['Distance']
-    edgeB = nb.voronoi(pw, 10.0, 'DISTANCE_TO_EDGE', 0.9).outputs['Distance']
-    cellA = nb.voronoi(pw, 21.0, 'F1', 0.9).outputs['Color']
-    cellB = nb.voronoi(pw, 10.0, 'F1', 0.9).outputs['Color']
-    edge = nb.lerp(neck_mask, edgeA, edgeB)
-    cell = nb.lerp(neck_mask, nb._sep(cellA).outputs['X'], nb._sep(cellB).outputs['X'])
-    # zusätzlich eine winzige Schuppenebene (Körnung)
-    edgeC = nb.voronoi(pw, 70.0, 'DISTANCE_TO_EDGE', 1.0).outputs['Distance']
-
-    plate = nb.ramp(edge, [(0.0, (0, 0, 0, 1)), (0.05, (0.62, 0.62, 0.62, 1)), (0.17, (1, 1, 1, 1))])
-    plate_h = nb.math('MULTIPLY', nb._sep(plate.outputs['Color']).outputs['X'],
-                      nb.math('ADD', 0.8, nb.math('MULTIPLY', cell, 0.4)))
-    micro = nb.ramp(edgeC, [(0.0, (0, 0, 0, 1)), (0.12, (1, 1, 1, 1))])
-    micro_h = nb._sep(micro.outputs['Color']).outputs['X']
-    height = nb.math('ADD', plate_h, nb.math('MULTIPLY', micro_h, 0.22))
+    def layer(scale):
+        e = nb.voronoi(pw, scale, 'DISTANCE_TO_EDGE', 0.82).outputs['Distance']
+        c = nb._sep(nb.voronoi(pw, scale, 'F1', 0.82).outputs['Color']).outputs['X']
+        return e, c
+    eF, cF = layer(60.0)
+    eM, cM = layer(27.0)
+    eB, cB = layer(16.0)
+    edge = nb.lerp(fine, nb.lerp(neck, eM, eB), eF)
+    cell = nb.lerp(fine, nb.lerp(neck, cM, cB), cF)
+    dome = nb._sep(nb.ramp(edge, [(0.0, (0, 0, 0, 1)), (0.035, (0.45, 0.45, 0.45, 1)), (0.12, (0.82, 0.82, 0.82, 1)),
+                                  (0.32, (1, 1, 1, 1))], 'EASE').outputs['Color']).outputs['X']
+    # größere Höcker-Schuppen (Tuberkel) zwischen den kleinen
+    tv = nb.voronoi(pw, 5.5, 'F1', 1.0)
+    tpick = nb.maprange(nb._sep(tv.outputs['Color']).outputs['X'], 0.50, 0.56, 0.0, 1.0, smooth=False)
+    tub = nb.math('MULTIPLY', nb.math('MULTIPLY', tpick, nb.maprange(tv.outputs['Distance'], 0.40, 0.04, 0.0, 1.0)),
+                  nb.math('MULTIPLY', nb.lerp(neck, 0.35, 1.0), nb.math('SUBTRACT', 1.0, fine)))
+    micro = nb.noise(P, 160.0, 3.0, 0.6).outputs['Fac']
+    h = nb.math('MULTIPLY', dome, nb.math('ADD', 0.72, nb.math('MULTIPLY', cell, 0.5)))
+    amp = nb.lerp(fine, nb.lerp(neck, 0.010, 0.017), 0.0045)
+    hw = nb.math('ADD', nb.math('MULTIPLY', h, amp), nb.math('MULTIPLY', tub, 0.030))
+    hw = nb.math('ADD', hw, nb.math('MULTIPLY', micro, 0.0012))
 
     # ---- Farbe -------------------------------------------------------------
-    low = nb.noise(P, 1.25, 4.0, 0.55).outputs['Fac']
-    base = nb.ramp(low, [(0.30, lin('#4d463f')), (0.47, lin('#7a6a52')), (0.66, lin('#a38d68'))]).outputs['Color']
-    patchn = nb.noise(nb.vmath('ADD', P, (3.1, 1.7, 0.4)).outputs[0], 2.4, 3.0, 0.5).outputs['Fac']
-    patch = nb.maprange(patchn, 0.52, 0.72, 0.0, 0.65)
-    base = nb.mixc(patch, base, lin('#8a5f3a'))
-    nzv = nb._sep(nb.node('ShaderNodeNewGeometry').outputs['Normal']).outputs['Z']
-    dors = nb.maprange(nzv, 0.15, 0.85, 0.0, 0.75)
-    base = nb.mixc(dors, base, lin('#37332f'))
-    belly = nb.maprange(nzv, -0.05, -0.65, 0.0, 0.8)
-    base = nb.mixc(belly, base, lin('#bdae8d'))
-    # dunkle Augenpartie
-    eyeabs = nb.vmath('ABSOLUTE', P)
-    sy = nb._sep(eyeabs.outputs[0])
-    pabs = nb.node('ShaderNodeCombineXYZ')
-    nb.put(pabs.inputs['X'], nb._sep(P).outputs['X'])
-    nb.put(pabs.inputs['Y'], sy.outputs['Y'])
-    nb.put(pabs.inputs['Z'], nb._sep(P).outputs['Z'])
-    dist = nb.vmath('DISTANCE', pabs.outputs[0], (eye.x, abs(eye.y), eye.z)).outputs['Value']
-    dwob = nb.noise(P, 6.0, 3.0, 0.6).outputs['Fac']
-    dist = nb.math('ADD', dist, nb.math('MULTIPLY', nb.math('SUBTRACT', dwob, 0.5), 0.35))
-    ring = nb.maprange(dist, 0.62, 0.15, 0.0, 0.85)
-    base = nb.mixc(ring, base, lin('#2b2926'))
-    # Nasenpartie leicht dunkler
-    nose = nb.maprange(nb.vmath('DISTANCE', P, (3.2, 0.0, 0.0)).outputs['Value'], 0.9, 0.2, 0.0, 0.35)
-    base = nb.mixc(nose, base, lin('#5a4b3b'))
-    # Variation pro Schuppe + Spalten verdunkeln
-    var = nb.math('ADD', 0.78, nb.math('MULTIPLY', cell, 0.42))
+    low = nb.noise(P, 1.6, 4.0, 0.6).outputs['Fac']
+    base = nb.ramp(low, [(0.30, lin('#857560')), (0.50, lin('#9c8b6e')), (0.72, lin('#b0a182'))]).outputs['Color']
+    n1 = nb.noise(P, 3.2, 4.0, 0.6).outputs['Fac']
+    n2 = nb.noise(nb.vmath('ADD', P, (4.1, 2.3, 1.7)).outputs[0], 2.6, 4.0, 0.6).outputs['Fac']
+    jit = nb.math('MULTIPLY', nb.math('SUBTRACT', cell, 0.5), 0.45)
+    om = nb.math('ADD', nb.math('MULTIPLY', attr('orange'), nb.math('ADD', 0.45, nb.math('MULTIPLY', n2, 1.1))), jit)
+    base = nb.mixc(nb.maprange(om, 0.30, 0.80, 0.0, 0.62), base, lin('#855f40'))
+    dm = nb.math('ADD', nb.math('MULTIPLY', attr('dark'), nb.math('ADD', 0.35, nb.math('MULTIPLY', n1, 1.3))), jit)
+    darkc = nb.mixc(n2, lin('#434140'), lin('#625e57'))
+    base = nb.mixc(nb.maprange(dm, 0.28, 0.75, 0.0, 0.88), base, darkc)
+    base = nb.mixc(nb.math('MULTIPLY', attr('belly'), 0.45), base, lin('#c4b490'))
     gray = nb.node('ShaderNodeCombineColor')
+    var = nb.math('ADD', 0.80, nb.math('MULTIPLY', cell, 0.40))
     for ch in ('Red', 'Green', 'Blue'):
         nb.put(gray.inputs[ch], var)
     base = nb.mixc(1.0, base, gray.outputs[0], 'MULTIPLY')
-    crev = nb.ramp(edge, [(0.0, (0.28, 0.28, 0.28, 1)), (0.09, (1, 1, 1, 1))]).outputs['Color']
+    crev = nb.ramp(edge, [(0.0, (0.30, 0.28, 0.26, 1)), (0.075, (1, 1, 1, 1))]).outputs['Color']
     base = nb.mixc(1.0, base, crev, 'MULTIPLY')
+    base = nb.mixc(nb.math('MULTIPLY', attr('crease'), 0.55), base, lin('#1c1815'))
+    base = nb.mixc(attr('mouth'), base, lin('#5a2a2c'))
 
     rough = 0.62
-    drop = None
     if stage >= 4:
-        # ---- nasse Haut: Tropfen + Rinnsale ------------------------------
-        dv = nb.voronoi(P, 38.0, 'F1', 1.0)
-        pick = nb.maprange(nb._sep(dv.outputs['Color']).outputs['X'], 0.86, 0.9, 0.0, 1.0, smooth=False)
-        dome = nb.maprange(dv.outputs['Distance'], 0.34, 0.0, 0.0, 1.0)
-        drop = nb.math('MULTIPLY', pick, dome)
-        height = nb.math('ADD', height, nb.math('MULTIPLY', drop, 1.6))
+        dv = nb.voronoi(P, 34.0, 'F1', 1.0)
+        pick = nb.maprange(nb._sep(dv.outputs['Color']).outputs['X'], 0.88, 0.92, 0.0, 1.0, smooth=False)
+        drop = nb.math('MULTIPLY', pick, nb.maprange(dv.outputs['Distance'], 0.30, 0.0, 0.0, 1.0))
+        hw = nb.math('ADD', hw, nb.math('MULTIPLY', drop, 0.006))
         mp = nb.node('ShaderNodeMapping')
-        nb.put(mp.inputs['Scale'], (26.0, 26.0, 2.6))
-        nb.put(mp.inputs['Vector'], P)
-        streak = nb.noise(mp.outputs[0], 1.0, 3.0, 0.5).outputs['Fac']
-        wet = nb.maprange(streak, 0.46, 0.62, 0.0, 1.0)
-        r_top = nb.lerp(nb.maprange(edge, 0.02, 0.15, 0.0, 1.0), 0.66, 0.34)
-        rough = nb.math('MULTIPLY', r_top, nb.lerp(wet, 1.0, 0.45))
+        nb.put(mp.inputs['Scale'], (22.0, 22.0, 2.4)); nb.put(mp.inputs['Vector'], P)
+        wet = nb.maprange(nb.noise(mp.outputs[0], 1.0, 3.0, 0.5).outputs['Fac'], 0.45, 0.62, 0.0, 1.0)
+        r_top = nb.lerp(nb.maprange(edge, 0.02, 0.16, 0.0, 1.0), 0.70, 0.36)
+        rough = nb.math('MULTIPLY', r_top, nb.lerp(wet, 1.0, 0.5))
         rough = nb.math('MULTIPLY', rough, nb.lerp(drop, 1.0, 0.1))
-
-    bump = nb.node('ShaderNodeBump')
-    nb.put(bump.inputs['Height'], height)
-    bump.inputs['Distance'].default_value = 0.020
-    bump.inputs['Strength'].default_value = 1.0
-    nb.ins(bs, Base_Color=base, Roughness=rough)
-    nb.nt.links.new(bump.outputs['Normal'], bs.inputs['Normal'])
-    if stage >= 4:
-        nb.ins(bs, Subsurface_Weight=0.07, Subsurface_Scale=0.05,
-               Specular_IOR_Level=0.55, Coat_Weight=0.22, Coat_Roughness=0.07)
+        nb.ins(bs, Subsurface_Weight=0.06, Subsurface_Scale=0.05, Specular_IOR_Level=0.5,
+               Coat_Weight=0.18, Coat_Roughness=0.08)
         bs.inputs['Subsurface Radius'].default_value = (1.0, 0.45, 0.25)
+    nb.ins(bs, Base_Color=base, Roughness=rough)
+    dn = nb.node('ShaderNodeDisplacement')
+    nb.put(dn.inputs['Height'], hw)
+    dn.inputs['Midlevel'].default_value = 0.0
+    dn.inputs['Scale'].default_value = 1.0
+    nb.nt.links.new(dn.outputs[0], out.inputs['Displacement'])
+    try:
+        m.displacement_method = 'BOTH'
+    except Exception:
+        m.cycles.displacement_method = 'BOTH'
     return m
 
 
@@ -566,18 +387,30 @@ def add_light(kind, loc, energy, color, size=1.0, target=None, name='L'):
     return ob
 
 
-def build_rain(count, seed, lamp_pos, strength):
+def build_rain(count, seed, lamp_pos, strength, cam_loc=(-0.38, -19.3, 0.93), cam_target=(0.82, 0.0, 0.43)):
+    """Regen im Sichtkegel der Kamera: Streifenlänge/-breite skalieren mit der Tiefe,
+    wenige weiche im Vordergrund, viele feine weiter hinten."""
     rng = np.random.default_rng(seed)
     verts, faces, rnd = [], [], []
-    slant = Vector((0.16, 0.0, -1.0)).normalized()
+    slant = Vector((0.14, 0.0, -1.0)).normalized()
+    cl = Vector(cam_loc)
+    fwd = (Vector(cam_target) - cl).normalized()
+    rgt = fwd.cross(Vector((0, 0, 1))).normalized()
+    upv = rgt.cross(fwd).normalized()
+    tanx, tany = 0.158 * 1.25, 0.089 * 1.4   # Halb-FOV (120mm) + Rand
     for i in range(count):
-        x = rng.uniform(-9.5, 6.5)
-        y = rng.uniform(-22.0, 7.0)
-        z = rng.uniform(-5.5, 7.5)
-        near = (y < -12)
-        L = rng.uniform(0.7, 1.5) * (1.3 if near else 1.0)
-        r = rng.uniform(0.004, 0.009) * (1.6 if near else 1.0)
-        c = Vector((x, y, z))
+        u = rng.uniform()
+        if u < 0.02:
+            t = rng.uniform(5.0, 11.0)           # Vordergrund (selten, unscharf)
+        elif u < 0.20:
+            t = rng.uniform(11.0, 18.6)
+        else:
+            t = rng.uniform(20.2, 48.0)          # hinten, viele feine
+        c = cl + fwd * t + rgt * (rng.uniform(-1, 1) * tanx * t) + upv * (rng.uniform(-1, 1) * tany * t)
+        L = t * rng.uniform(0.010, 0.018)
+        r = 0.0023 * (t / 19.0) * rng.uniform(0.8, 1.3)
+        if t < 11.0:
+            r *= 0.7
         a = c - slant * (L / 2); b = c + slant * (L / 2)
         base = len(verts)
         side1 = Vector((1, 0, 0)); side2 = slant.cross(side1).normalized(); side1 = side2.cross(slant).normalized()
@@ -592,7 +425,7 @@ def build_rain(count, seed, lamp_pos, strength):
         for k in range(3):
             k2 = (k + 1) % 3
             faces.append([base + k, base + k2, base + 3 + k2, base + 3 + k])
-        rr = rng.uniform(0.25, 1.0)
+        rr = rng.uniform(0.3, 1.0) * (0.45 if t < 11.0 else 1.0)
         rnd += [rr] * 6
     mat = bpy.data.materials.new('Rain')
     nb = NB(mat)
@@ -603,8 +436,8 @@ def build_rain(count, seed, lamp_pos, strength):
     at = nb.node('ShaderNodeAttribute', attribute_name='rnd')
     tc = nb.node('ShaderNodeTexCoord')
     d = nb.vmath('DISTANCE', tc.outputs['Object'], tuple(lamp_pos)).outputs['Value']
-    near_lamp = nb.maprange(d, 14.0, 1.0, 0.0, 1.0)
-    glow = nb.math('ADD', 0.35, nb.math('MULTIPLY', near_lamp, 5.0))
+    near_lamp = nb.maprange(d, 16.0, 3.0, 0.0, 1.0)
+    glow = nb.math('ADD', 0.45, nb.math('MULTIPLY', near_lamp, 2.6))
     nb.put(em.inputs['Strength'], nb.math('MULTIPLY', nb.math('MULTIPLY', at.outputs['Fac'], glow), strength))
     nb.put(em.inputs['Color'], nb.mixc(near_lamp, lin('#a9bfe6'), lin('#ffd9a0')))
     nb.put(mx.inputs[0], nb.math('MULTIPLY', at.outputs['Fac'], 0.75))
@@ -645,121 +478,87 @@ def main(argv):
     ap.add_argument('--out', default='renders/dino_raw.png')
     ap.add_argument('--res', type=int, default=1280, help='Breite in px (16:9)')
     ap.add_argument('--samples', type=int, default=64)
-    ap.add_argument('--fog', type=float, default=0.035)
-    ap.add_argument('--rain', type=int, default=5500)
+    ap.add_argument('--fog', type=float, default=0.0028)
+    ap.add_argument('--rain', type=int, default=1500)
     ap.add_argument('--seed', type=int, default=7)
     ap.add_argument('--blend', default='')
+    ap.add_argument('--subdiv', type=int, default=2)
     a = ap.parse_args(argv)
     stage = a.stage
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
 
-    pe, ne = eye_point()
     # ---- Materialien
-    skin = mat_skin(stage, pe)
+    skin = mat_skin(stage)
     horn = mat_horn(stage)
     eyem = mat_eye(stage)
-    lipm = mat_simple('Lip', lin('#3a1c1a') if stage >= 2 else (0.55, 0.55, 0.55, 1), 0.45)
-    nosem = mat_simple('Nostril', lin('#0c0807') if stage >= 2 else (0.55, 0.55, 0.55, 1), 0.5)
+    lipm = mat_simple('Lip', lin('#3a1517') if stage >= 2 else (0.55, 0.55, 0.55, 1), 0.4)
+    nosem = mat_simple('Nostril', lin('#070505') if stage >= 2 else (0.55, 0.55, 0.55, 1), 0.5)
 
-    # ---- Körper
-    V, F = build_loft()
-    body = new_object('Body', V, F, skin, subsurf=(1, 3))
+    # ---- Körper (Silhouette + Skulptur aus dino_geo, an der Referenz vermessen)
+    V, F, A, info = G.build_body()
+    S = G.Surface(info)
+    body = new_object('Body', V, F, skin, subsurf=(0, a.subdiv if stage >= 3 else 1), attr=A)
 
-    # ---- Hörner & Dornen
-    HV, HF, HT = [], [], []
-
-    def add_horn(P, D, L, R, bend=(0, 0, 0), nseg=12, nring=10):
-        v, f, t = horn_geo(P, D, L, R, bend, nseg, nring)
-        o = len(HV)
-        HV.extend(v); HF.extend([[i + o for i in fc] for fc in f]); HT.extend(t)
-
-    # Nasenhorn (auf der Schnauze über dem Nasenloch, nach vorn/oben)
-    p, n = surf2(2.88, math.pi / 2, -1)
-    p = p + Vector((0, 0, 0.0))
-    add_horn(p, Vector((0.62, 0, 1.0)), 0.55, 0.19, bend=(0.14, 0, -0.06), nseg=16, nring=14)
-    # Brauen-Höcker über dem Auge / davor (breite, flache Kegel)
-    for sg in (-1, 1):
-        for (bx, al, L, R) in ((1.62, 1.12, 0.30, 0.15), (2.18, 1.08, 0.22, 0.13), (1.10, 1.15, 0.2, 0.12)):
-            pp, nn = surf2(bx, al, sg)
-            add_horn(pp, (nn + Vector((-0.25, 0, 0.45))).normalized(), L, R, bend=(-0.04, 0, 0.0))
-    # Rückendornen
-    xs = np.arange(0.95, -7.0, -0.46)
-    for i, x in enumerate(xs):
-        f = i / len(xs)
-        L = 0.36 - 0.10 * f + (0.02 if i % 2 else 0)
-        R = 0.105
-        pp, nn = surf2(float(x), math.pi / 2, -1)
-        add_horn(pp, Vector((-0.42, 0, 1.0)), L, R, bend=(-0.13, 0, -0.02), nseg=10, nring=8)
-        for sg in (-1, 1):
-            pp, nn = surf2(float(x) - 0.12, math.pi / 2 - 0.55, sg)
-            add_horn(pp, (nn + Vector((-0.45, 0, 0.0))).normalized(), L * 0.6, R * 0.8, bend=(-0.07, 0, -0.03), nseg=8, nring=8)
-    # Höcker seitlich am Hals
-    for sg in (-1, 1):
-        for i, x in enumerate(np.arange(0.15, -4.2, -0.50)):
-            pp, nn = surf2(float(x), 0.62 - 0.05 * i, sg)
-            add_horn(pp, (nn + Vector((-0.5, 0, 0.1))).normalized(), 0.14 + 0.03 * (i % 2), 0.075,
-                     bend=(-0.04, 0, 0), nseg=7, nring=8)
+    # ---- Hörner, Brauen-Höcker, Rückendornen, Hals-Höcker
+    HV, HF, HT = G.build_horns(S)
     horns = new_object('Horns', HV, HF, horn, subsurf=(1, 2), attr={'tpos': HT})
 
-    # ---- Augen + Lider
-    LV, LF = [], []
+    # ---- Augen
+    pe = None
     for sg in (-1, 1):
-        pp, nn = surf2(EYE_X, EYE_ALPHA, sg)
-        dirv = (nn + Vector((0.42, 0, 0.05))).normalized()
+        pp, nn = S.side(G.EYE[0], G.EYE[1], sg)
+        pp, nn = Vector(pp), Vector(nn)
+        if sg < 0:
+            pe = pp
+        dirv = (nn + Vector((0.30, 0, 0.0))).normalized()
         eye = bpy.data.objects.new('Eye%d' % sg, bpy.data.meshes.new('EyeM%d' % sg))
-        bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=32, radius=0.165)
+        bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=32, radius=0.150)
         bm.to_mesh(eye.data); bm.free()
         for p_ in eye.data.polygons:
             p_.use_smooth = True
         eye.data.materials.append(eyem)
         sc.collection.objects.link(eye)
-        eye.location = pp - nn * 0.035
+        eye.location = pp - nn * 0.060
         eye.rotation_euler = dirv.to_track_quat('-Y', 'Z').to_euler()
-        # Lidring (gequetschter Torus)
-        v, f = torus_geo(pp - nn * 0.012, nn, 0.205, 0.055, 0.8)
-        o = len(LV); LV.extend(v); LF.extend([[i + o for i in fc] for fc in f])
-    lids = new_object('Lids', LV, LF, skin, subsurf=(1, 2))
 
-    # ---- Mundlinie
+    # ---- Maulspalt (dunkle Linie in der modellierten Rille) + Nasenlöcher
+    md = G._dense(G.MOUTH, 6)
     for sg in (-1, 1):
-        path, rad = [], []
-        for x in np.linspace(3.30, 0.65, 40):
-            t = (3.30 - x) / (3.30 - 0.65)
-            al = -0.02 - 0.40 * smoothstep(0.0, 1.0, t) - 0.045 * math.sin(t * 9.0) * (1 - t)
-            p, n = surf2(float(x), al, sg)
-            path.append(p + n * 0.006)
-            rad.append(0.020 * (0.45 + 0.55 * math.sin(math.pi * min(t * 1.15, 1.0)) ** 0.5))
+        path = []
+        for (mx, mz) in md:
+            p, n = S.side(float(mx), float(mz), sg)
+            path.append(Vector(p) + Vector(n) * 0.004)
+        rad = [0.013 * (0.5 + 0.5 * math.sin(math.pi * i / (len(path) - 1)) ** 0.4) for i in range(len(path))]
         v, f = tube_mesh(path, rad, 6)
         new_object('Mouth%d' % sg, v, f, lipm, subsurf=(0, 1))
-    # Nasenlöcher
-    for sg in (-1, 1):
-        p, n = surf2(2.98, 0.45, sg)
-        bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=12, radius=0.055)
+        p, n = S.side(G.NOSTRIL[0], G.NOSTRIL[1], sg)
+        p, n = Vector(p), Vector(n)
+        bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=12, radius=0.05)
         me = bpy.data.meshes.new('Nos'); bm.to_mesh(me); bm.free()
         ob = bpy.data.objects.new('Nostril%d' % sg, me)
         sc.collection.objects.link(ob)
-        ob.location = p - n * 0.01
-        ob.scale = (1.5, 0.5, 0.55)
+        ob.location = p - n * 0.012
+        ob.scale = (0.75, 0.35, 1.25)
         ob.rotation_euler = n.to_track_quat('Y', 'Z').to_euler()
         ob.data.materials.append(nosem)
 
     # ---- Welt, Licht, Nebel
     setup_world(stage, a.fog)
-    lamp = (-3.2, -5.0, 5.6)
+    lamp = (-5.2, -3.6, 6.2)
     if stage < 5:
         add_light('AREA', (-4, -9, 7), 900, (1, 1, 1), 5.0, target=(0, 0, 0.5), name='Key')
         add_light('AREA', (7, -8, 3), 350, (0.9, 0.95, 1.0), 5.0, target=(0, 0, 0.5), name='Fill')
         add_light('AREA', (3, 6, 6), 500, (1, 1, 1), 4.0, target=(0, 0, 0.5), name='Rim')
     else:
-        add_light('POINT', lamp, 5200, (1.0, 0.60, 0.28), 0.35, name='StreetLamp')
-        add_light('AREA', (6.5, -3.5, 2.8), 2400, (0.32, 0.52, 1.0), 2.4, target=(1.0, 0, 0.6), name='BlueWindow')
-        add_light('AREA', (-7.5, 3.0, 2.0), 260, (0.35, 0.5, 0.9), 4.0, target=(0, 0, 0.4), name='Fill')
-        add_light('POINT', (4.5, -6.5, 0.2), 90, (1.0, 0.65, 0.35), 0.8, name='BounceLow')
+        add_light('POINT', lamp, 5200, (1.0, 0.58, 0.24), 0.25, name='StreetLamp')
+        add_light('AREA', (7.5, -1.0, 2.4), 1100, (0.28, 0.48, 1.0), 2.0, target=(1.2, 0, 0.8), name='BlueWindow')
+        add_light('AREA', (3.5, 5.5, 4.5), 1500, (0.30, 0.50, 1.0), 2.5, target=(0.5, 0, 0.8), name='BlueRim')
+        add_light('AREA', (-7.5, 3.0, 2.0), 120, (0.35, 0.5, 0.9), 4.0, target=(0, 0, 0.4), name='Fill')
 
     if stage >= 7 and a.rain > 0:
-        build_rain(a.rain, a.seed, lamp, 1.5)
+        build_rain(a.rain, a.seed, lamp, 0.8)
 
     # ---- Kamera
     cam = bpy.data.cameras.new('Cam')
@@ -770,8 +569,8 @@ def main(argv):
     cam.dof.aperture_fstop = 2.8
     co = bpy.data.objects.new('Cam', cam)
     sc.collection.objects.link(co)
-    target = Vector((0.81, 0.0, 0.40))
-    co.location = target + Vector((-3.4, -19.0, 0.9))
+    target = Vector((0.82, 0.0, 0.43))
+    co.location = target + Vector((-1.2, -19.3, 0.5))
     co.rotation_euler = (target - co.location).to_track_quat('-Z', 'Y').to_euler()
     sc.camera = co
     cam.dof.focus_distance = (Vector(pe) - co.location).length

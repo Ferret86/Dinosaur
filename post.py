@@ -9,7 +9,7 @@ def blur(arr, r):
     return np.asarray(im.filter(ImageFilter.GaussianBlur(r)), dtype=np.float32) / 255.0
 
 
-def post(inp, out, seed=3, bloom=0.55, grain=0.022, vignette=0.45, contrast=0.12):
+def post(inp, out, seed=3, bloom=0.30, grain=0.018, vignette=0.45, contrast=0.12):
     img = np.asarray(Image.open(inp).convert('RGB'), dtype=np.float32) / 255.0
     h, w, _ = img.shape
     lum = img @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
