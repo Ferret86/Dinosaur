@@ -50,7 +50,7 @@ def light(loc, e, sz):
 
 
 d = Vector((0.55, -0.80, 0.18)).normalized()
-light(cen + Vector((2, -5, 5)), 350, 3); light(cen + Vector((-5, -3, 2)), 100, 4); light(cen + Vector((0, 5, 4)), 200, 3)
+light(cen + Vector((6, -15, 15)), 3200, 8); light(cen + Vector((-15, -9, 6)), 900, 10); light(cen + Vector((0, 15, 12)), 1800, 8)
 cam = bpy.data.cameras.new('C'); cam.lens = 70
 co = bpy.data.objects.new('C', cam); sc.collection.objects.link(co)
 co.location = cen + d * size * 1.25
