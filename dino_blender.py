@@ -617,6 +617,28 @@ def main(argv):
         add_light('AREA', (3.0, -9.0, 1.6), 260, (1.0, 0.82, 0.62), 3.0, target=(1.3, 0, 0.8), name='FaceFill')
         add_light('AREA', (-7.5, 3.0, 2.0), 120, (0.35, 0.5, 0.9), 4.0, target=(0, 0, 0.4), name='Fill')
 
+    # Augen: grosse Flaechenlichter spiegeln sich sonst als Rechteck in der
+    # Pupille -> per Light Linking durch kleine runde Glanzlichter ersetzen.
+    eyes = [o for o in sc.objects if o.name.startswith('Eye')]
+    for nm in (('Key', 'Fill') if stage < 5 else ('FaceFill',)):
+        big = sc.objects.get(nm)
+        if big is None or not eyes:
+            continue
+        exc = bpy.data.collections.new('NoEye_' + nm)
+        inc = bpy.data.collections.new('OnlyEye_' + nm)
+        for e in eyes:
+            exc.objects.link(e); inc.objects.link(e)
+        for co_ in exc.collection_objects:
+            co_.light_linking.link_state = 'EXCLUDE'
+        big.light_linking.receiver_collection = exc
+        ld = bpy.data.lights.new(nm + 'Eye', 'AREA')
+        ld.shape = 'DISK'; ld.size = 0.9
+        ld.energy = big.data.energy; ld.color = big.data.color
+        sm = bpy.data.objects.new(nm + 'Eye', ld)
+        sc.collection.objects.link(sm)
+        sm.location = big.location; sm.rotation_euler = big.rotation_euler
+        sm.light_linking.receiver_collection = inc
+
     if stage >= 7 and a.rain > 0:
         build_rain(a.rain, a.seed, lamp, 0.8)
 
