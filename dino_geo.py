@@ -135,7 +135,7 @@ DARKBLOB = [(0.1, 0.75, 0.40), (-0.75, 0.55, 0.45), (-1.5, 0.15, 0.5), (-0.3, -0
             (-2.2, -0.6, 0.6), (2.9, 0.55, 0.2), (0.75, 1.0, 0.3)]
 
 
-def build_body(M=320, seed=11):
+def build_body(M=320, seed=11, sym=False):
     xs = stations()
     N = len(xs)
     zt, zb, hw = ztop(xs), zbot(xs), hwid(xs)
@@ -143,7 +143,7 @@ def build_body(M=320, seed=11):
     head = sstep(-1.1, 0.9, xs)                     # 1 = Kopf, 0 = Hals (weicher Übergang)
     zm = zb + (zt - zb) * (0.50 + 0.06 * head)
     t_ = np.linspace(0, 2 * np.pi, M, endpoint=False)
-    a = t_ - 0.30 * np.sin(2 * t_) + 0.28 * np.sin(t_)   # kameraseitig (-Y) zusätzlich verdichtet;                    # Ringpunkte an den Flanken verdichten
+    a = t_ - 0.30 * np.sin(2 * t_) + (0.0 if sym else 0.28) * np.sin(t_)   # kameraseitig (-Y) zusätzlich verdichtet;                    # Ringpunkte an den Flanken verdichten
     c, s = np.cos(a), np.sin(a)
     pt = 2.25 + 0.95 * head                           # kantiges Schädeldach
     pb = 2.25 + 0.15 * head
