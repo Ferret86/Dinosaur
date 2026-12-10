@@ -223,8 +223,8 @@ def mat_skin(stage):
     fine = attr('fine')
 
     def layer(scale):
-        e = nb.voronoi(pw, scale, 'DISTANCE_TO_EDGE', 0.82).outputs['Distance']
-        c = nb._sep(nb.voronoi(pw, scale, 'F1', 0.82).outputs['Color']).outputs['X']
+        e = nb.voronoi(pw, scale, 'DISTANCE_TO_EDGE', 0.72).outputs['Distance']
+        c = nb._sep(nb.voronoi(pw, scale, 'F1', 0.72).outputs['Color']).outputs['X']
         return e, c
     eF, cF = layer(60.0)
     eM1, cM1 = layer(27.0)
@@ -234,8 +234,11 @@ def mat_skin(stage):
     eB, cB = layer(16.0)
     edge = nb.lerp(fine, nb.lerp(neck, eM, eB), eF)
     cell = nb.lerp(fine, nb.lerp(neck, cM, cB), cF)
-    dome = nb._sep(nb.ramp(edge, [(0.0, (0, 0, 0, 1)), (0.035, (0.45, 0.45, 0.45, 1)), (0.12, (0.82, 0.82, 0.82, 1)),
-                                  (0.32, (1, 1, 1, 1))], 'EASE').outputs['Color']).outputs['X']
+    dome = nb._sep(nb.ramp(edge, [(0.0, (0, 0, 0, 1)), (0.05, (0.33, 0.33, 0.33, 1)), (0.14, (0.80, 0.80, 0.80, 1)),
+                                  (0.30, (1, 1, 1, 1))], 'EASE').outputs['Color']).outputs['X']
+    # Mikrostruktur: winzige Körnung/Poren auf jeder Schuppe
+    pore = nb.voronoi(pw, 150.0, 'DISTANCE_TO_EDGE', 1.0).outputs['Distance']
+    pore_h = nb.maprange(pore, 0.0, 0.20, 0.0, 1.0)
     # größere Höcker-Schuppen (Tuberkel) zwischen den kleinen
     tv = nb.voronoi(pw, 5.5, 'F1', 1.0)
     tpick = nb.maprange(nb._sep(tv.outputs['Color']).outputs['X'], 0.50, 0.56, 0.0, 1.0, smooth=False)
@@ -246,6 +249,7 @@ def mat_skin(stage):
     amp = nb.lerp(fine, nb.lerp(neck, 0.015, 0.026), 0.006)
     hw = nb.math('ADD', nb.math('MULTIPLY', h, amp), nb.math('MULTIPLY', tub, 0.030))
     hw = nb.math('ADD', hw, nb.math('MULTIPLY', micro, 0.0016))
+    hw = nb.math('ADD', hw, nb.math('MULTIPLY', pore_h, 0.0016))
     # --- Lippenschuppen: zwei Reihen rechteckiger Schilde entlang des Maulspalts
     md, mu = attr('mouthd'), attr('mouthu')
     jn = nb.noise(P, 16.0, 2.0, 0.5)
@@ -301,7 +305,13 @@ def mat_skin(stage):
     base = nb.mixc(1.0, base, gl.outputs[0], 'MULTIPLY')
     base = nb.mixc(nb.math('MULTIPLY', rings, 0.25), base, lin('#15120f'))
     base = nb.mixc(nb.math('MULTIPLY', attr('crease'), 0.55), base, lin('#1c1815'))
-    base = nb.mixc(attr('mouth'), base, lin('#5a2a2c'))
+    spk = nb.noise(P, 70.0, 2.0, 0.6).outputs['Fac']
+    base = nb.mixc(nb.maprange(spk, 0.62, 0.72, 0.0, 0.28), base, lin('#2e2a26'))        # feine Sprenkel
+    base = nb.mixc(nb.math('MULTIPLY', nb.math('SUBTRACT', 1.0, pore_h), 0.30), base, lin('#3a332c'))
+    lipn = nb.noise(P, 30.0, 2.0, 0.5).outputs['Fac']
+    lipf = nb.math('MULTIPLY', attr('lip'), nb.math('ADD', 0.45, nb.math('MULTIPLY', lipn, 0.6)))
+    base = nb.mixc(nb.maprange(lipf, 0.15, 0.6, 0.0, 0.80), base, lin('#8b5f58'))         # fleischiger Lippensaum
+    base = nb.mixc(attr('mouth'), base, lin('#3a1a1c'))
 
     rough = 0.62
     if stage >= 4:
@@ -315,6 +325,7 @@ def mat_skin(stage):
         r_top = nb.lerp(nb.maprange(edge, 0.02, 0.16, 0.0, 1.0), 0.80, 0.46)
         rough = nb.math('MULTIPLY', r_top, nb.lerp(wet, 1.0, 0.5))
         rough = nb.math('MULTIPLY', rough, nb.lerp(drop, 1.0, 0.1))
+        rough = nb.math('MULTIPLY', rough, nb.lerp(attr('lip'), 1.0, 0.45))             # feuchte Lippen
         nb.ins(bs, Subsurface_Weight=0.06, Subsurface_Scale=0.05, Specular_IOR_Level=0.5,
                Coat_Weight=0.06, Coat_Roughness=0.12)
         bs.inputs['Subsurface Radius'].default_value = (1.0, 0.45, 0.25)
@@ -390,10 +401,11 @@ def mat_eye(stage):
     s = nb._sep(nrm.outputs[0])
     u, w, v = s.outputs['X'], nb.math('MULTIPLY', s.outputs['Y'], -1.0), s.outputs['Z']
     rr = nb.math('DIVIDE', nb.math('SQRT', nb.math('ADD', nb.math('MULTIPLY', u, u), nb.math('MULTIPLY', v, v))), 0.80)
-    iris = nb.ramp(rr, [(0.0, lin('#16a867')), (0.28, lin('#0e8a52')), (0.55, lin('#066b3a')),
-                        (0.82, lin('#023f22')), (0.98, lin('#010d08'))]).outputs['Color']
-    fib = nb.noise(nb.vmath('MULTIPLY', tc.outputs['Object'], (1.0, 0.25, 1.0)).outputs[0], 38.0, 3.0, 0.6).outputs['Fac']
-    fibc = nb.math('ADD', 0.6, nb.math('MULTIPLY', fib, 0.9))
+    iris = nb.ramp(rr, [(0.0, lin('#2f9a62')), (0.22, lin('#177a4a')), (0.50, lin('#0a5a34')),
+                        (0.80, lin('#04301c')), (0.97, lin('#010805'))]).outputs['Color']
+    radial = nb.vmath('NORMALIZE', nb.vmath('MULTIPLY', tc.outputs['Object'], (1.0, 0.0, 1.0)).outputs[0]).outputs[0]
+    fib = nb.noise(radial, 11.0, 4.0, 0.7).outputs['Fac']                       # radiale Iris-Fasern
+    fibc = nb.math('ADD', 0.25, nb.math('MULTIPLY', fib, 1.5))
     g = nb.node('ShaderNodeCombineColor')
     for ch in ('Red', 'Green', 'Blue'):
         nb.put(g.inputs[ch], fibc)
@@ -401,13 +413,14 @@ def mat_eye(stage):
     in_iris = nb.maprange(w, 0.60, 0.66, 0.0, 1.0)
     sclera = lin('#0b0d09')
     col = nb.mixc(in_iris, sclera, iris)
-    pupil = nb.math('MULTIPLY', nb.maprange(nb.math('ABSOLUTE', u), 0.115, 0.07, 0.0, 1.0),
-                    nb.maprange(w, 0.45, 0.55, 0.0, 1.0))
+    pe_ = nb.math('SQRT', nb.math('ADD', nb.math('DIVIDE', nb.math('MULTIPLY', u, u), 0.060),
+                                  nb.math('DIVIDE', nb.math('MULTIPLY', v, v), 0.150)))
+    pupil = nb.math('MULTIPLY', nb.maprange(pe_, 1.06, 0.88, 0.0, 1.0), nb.maprange(w, 0.45, 0.55, 0.0, 1.0))  # ovale Pupille
     col = nb.mixc(pupil, col, (0, 0, 0, 1))
     nb.ins(bs, Base_Color=col, Roughness=0.12 if stage >= 4 else 0.4)
     emit_amt = nb.math('MULTIPLY', in_iris, nb.math('SUBTRACT', 1.0, pupil))
     nb.put(bs.inputs['Emission Color'], iris)
-    nb.put(bs.inputs['Emission Strength'], nb.math('MULTIPLY', emit_amt, 0.30))
+    nb.put(bs.inputs['Emission Strength'], nb.math('MULTIPLY', emit_amt, 0.07))
     nb.ins(bs, Coat_Weight=1.0 if stage >= 4 else 0.0, Coat_Roughness=0.01)
     return m
 
@@ -528,6 +541,7 @@ def main(argv):
     ap.add_argument('--seed', type=int, default=7)
     ap.add_argument('--blend', default='')
     ap.add_argument('--subdiv', type=int, default=2)
+    ap.add_argument('--border', type=float, nargs=4, default=None, help='Ausschnitt x0 y0 x1 y1 (0..1, y von unten)')
     a = ap.parse_args(argv)
     stage = a.stage
 
@@ -557,7 +571,7 @@ def main(argv):
         pp, nn = Vector(pp), Vector(nn)
         if sg < 0:
             pe = pp
-        dirv = (nn + Vector((0.30, 0, 0.0))).normalized()
+        dirv = (nn + Vector((0.10, 0, 0.0))).normalized()
         eye = bpy.data.objects.new('Eye%d' % sg, bpy.data.meshes.new('EyeM%d' % sg))
         bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=32, radius=0.150)
         bm.to_mesh(eye.data); bm.free()
@@ -569,13 +583,13 @@ def main(argv):
         eye.rotation_euler = dirv.to_track_quat('-Y', 'Z').to_euler()
 
     # ---- Maulspalt (dunkle Linie in der modellierten Rille) + Nasenlöcher
-    md = G._dense(G.MOUTH, 6)
+    md = G.mouth_curve()
     for sg in (-1, 1):
         path = []
         for (mx, mz) in md:
             p, n = S.side(float(mx), float(mz), sg)
             path.append(Vector(p) + Vector(n) * 0.004)
-        rad = [0.013 * (0.5 + 0.5 * math.sin(math.pi * i / (len(path) - 1)) ** 0.4) for i in range(len(path))]
+        rad = [0.008 * (0.5 + 0.5 * math.sin(math.pi * i / (len(path) - 1)) ** 0.4) for i in range(len(path))]
         v, f = tube_mesh(path, rad, 6)
         new_object('Mouth%d' % sg, v, f, lipm, subsurf=(0, 1))
         p, n = S.side(G.NOSTRIL[0], G.NOSTRIL[1], sg)
@@ -627,6 +641,9 @@ def main(argv):
     r.resolution_x = a.res
     r.resolution_y = int(a.res * 9 / 16)
     r.resolution_percentage = 100
+    if a.border:
+        r.use_border = True; r.use_crop_to_border = True
+        r.border_min_x, r.border_min_y, r.border_max_x, r.border_max_y = a.border
     r.image_settings.file_format = 'PNG'
     r.image_settings.color_depth = '16'
     sc.cycles.device = 'CPU'

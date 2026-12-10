@@ -40,6 +40,15 @@ EYE = px(1130, 335)
 NOSTRIL = px(1612, 518)
 
 
+def mouth_curve(n=8):
+    """Dichte, leicht wellige Lippenlinie (organisch statt schnurgerade)."""
+    d = _dense(MOUTH, n)
+    x = d[:, 0]
+    fade = np.clip((x - MOUTH[0][0]) / 0.3, 0, 1) * np.clip((MOUTH[-1][0] - x) / 0.15, 0, 1)
+    d[:, 1] += fade * (0.010 * np.sin(13.0 * x + 0.6) + 0.006 * np.sin(31.0 * x + 2.0) + 0.004 * np.sin(57.0 * x))
+    return d
+
+
 def _dense(poly, n=40):
     """Catmull-Rom-Verdichtung einer Polylinie."""
     P = np.array(poly, dtype=float)
@@ -99,8 +108,8 @@ def stations():
     xs = [3.37 - 0.22 * t * t for t in np.linspace(0.05, 1, 34)]
     x = xs[-1]
     while x > -0.9:
-        x -= 0.0135; xs.append(x)
-    step = 0.0135
+        x -= 0.0085; xs.append(x)
+    step = 0.0085
     while x > -7.4:
         step = min(step * 1.045, 0.16); x -= step; xs.append(x)
     return np.array(xs)
@@ -134,7 +143,7 @@ def build_body(M=320, seed=11):
     head = sstep(-1.1, 0.9, xs)                     # 1 = Kopf, 0 = Hals (weicher Übergang)
     zm = zb + (zt - zb) * (0.50 + 0.06 * head)
     t_ = np.linspace(0, 2 * np.pi, M, endpoint=False)
-    a = t_ - 0.30 * np.sin(2 * t_)                    # Ringpunkte an den Flanken verdichten
+    a = t_ - 0.30 * np.sin(2 * t_) + 0.28 * np.sin(t_)   # kameraseitig (-Y) zusätzlich verdichtet;                    # Ringpunkte an den Flanken verdichten
     c, s = np.cos(a), np.sin(a)
     pt = 2.25 + 0.95 * head                           # kantiges Schädeldach
     pb = 2.25 + 0.15 * head
@@ -163,17 +172,27 @@ def build_body(M=320, seed=11):
     disp = np.zeros(N * M)
     crease = np.zeros(N * M)
 
-    # Maul: Rille + Lippenwülste, Unterkiefer leicht zurückgesetzt
-    dm = dist_poly(P2, _dense(MOUTH, 6))
-    md = _dense(MOUTH, 6); md = md[np.argsort(md[:, 0])]
+    # Maul: überhängende Oberlippe, scharfer Spalt, zurückgesetzter Unterkiefer, Unterlippenwulst
+    mc = mouth_curve()
+    dm = dist_poly(P2, mc)
+    md = mc[np.argsort(mc[:, 0])]
     zmouth = np.interp(P2[:, 0], md[:, 0], md[:, 1])
     inrange = sstep(MOUTH[0][0] - 0.05, MOUTH[0][0] + 0.12, P2[:, 0])
     above = P2[:, 1] > zmouth
-    disp += -0.060 * gauss(dm, 0.020)
-    disp += np.where(above, 0.034, 0.022) * gauss(dm - 0.075, 0.050)
-    disp += -0.030 * (~above) * inrange * sstep(0.0, 0.05, dm) * (1 - sstep(0.15, 0.55, dm))
-    crease += gauss(dm, 0.022)
-    mouth_attr = gauss(dm, 0.016) * side
+    disp += -0.075 * gauss(dm, 0.013)                                        # Spalt
+    disp += np.where(above, 0.052 * gauss(dm - 0.040, 0.032) + 0.020 * gauss(dm - 0.13, 0.07), 0.0)   # Oberlippe
+    disp += np.where(~above, 0.030 * gauss(dm - 0.050, 0.030), 0.0) * inrange                        # Unterlippe
+    disp += -0.042 * (~above) * inrange * (1 - sstep(0.03, 0.40, dm))         # Unterkiefer unter die Oberlippe
+    crease += gauss(dm, 0.016)
+    mouth_attr = gauss(dm, 0.011) * side
+    lip_attr = gauss(dm, 0.034) * side * inrange
+    # Falten am Maulwinkel
+    C = np.array(MOUTH[0])
+    for dx, dz, amp in ((-0.24, 0.07, 0.022), (-0.22, -0.07, 0.026), (-0.13, -0.22, 0.020), (-0.10, 0.16, 0.012)):
+        poly = [C, C + [dx * 0.5, dz * 0.4], C + [dx, dz]]
+        df = dist_poly(P2, _dense([tuple(p) for p in poly], 5))
+        disp += -amp * gauss(df, 0.026) + amp * 0.6 * gauss(df - 0.06, 0.04)
+        crease += 0.4 * gauss(df, 0.02)
 
     # Auge: kleine Höhle, mandelförmige Lider (vorn tiefer = grimmiger Blick), Überaugenwulst
     E = np.array(EYE)
@@ -246,7 +265,7 @@ def build_body(M=320, seed=11):
     for (bx, bz, r) in ORANGE:
         orange += gauss(np.linalg.norm(P2 - np.array([bx, bz]), axis=1), r)
     fine = np.clip(gauss(de, 0.36) + gauss(dm, 0.10) * 0.8 + gauss(dn, 0.2) * 0.8, 0, 1)
-    mdd = _dense(MOUTH, 6)
+    mdd = mouth_curve()
     cum = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(mdd, axis=0), axis=1))])
     near = np.zeros(len(P2), dtype=int)
     for i0 in range(0, len(P2), 20000):
@@ -256,7 +275,7 @@ def build_body(M=320, seed=11):
         'mouthd': np.where(inrange > 0.5, dm, 9.0) + (1 - side) * 9.0, 'mouthu': cum[near],
         'mouths': np.where(above, 1.0, 0.0),
         'dark': np.clip(dark, 0, 1), 'orange': np.clip(orange, 0, 1), 'fine': fine,
-        'crease': np.clip(crease, 0, 1) * side, 'mouth': mouth_attr, 'belly': sstep(0.30, 0.0, u),
+        'crease': np.clip(crease, 0, 1) * side, 'mouth': mouth_attr, 'lip': lip_attr, 'belly': sstep(0.30, 0.0, u),
         'eyed': de,
     }
 
@@ -346,7 +365,7 @@ def build_horns(S, seed=4):
     X = 0.37; i = 0
     while X > -7.0:
         f = min(1.0, (0.4 - X) / 5.0)
-        h = (0.10 + 0.04 * (i % 2) + 0.03 * rng.random()) * (1 + 0.8 * f)
+        h = (0.10 + 0.04 * (i % 2) + 0.03 * rng.random()) * (1 + 0.8 * f) * rng.uniform(0.7, 1.35)
         r = 0.085 * (1 + 0.5 * f)
         b, n = S.top(X)
         add(b - np.array([0, 0, 0.02]), (r * 1.15, 0, 0), (0, r * 0.75, 0), b + np.array([-0.04 - 0.35 * h, 0, h]),
