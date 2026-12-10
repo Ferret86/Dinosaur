@@ -32,7 +32,7 @@ BOT = [px(*p) for p in [
     (1302, 756), (1102, 766), (952, 768), (902, 764), (868, 768), (838, 780), (800, 800),
     (750, 830), (700, 866), (640, 926)]] + [(-1.2, -1.95), (-2.1, -2.65), (-3.5, -3.35), (-7.5, -4.8)]
 HW = [(3.37, 0.04), (3.34, 0.17), (3.25, 0.27), (3.05, 0.35), (2.6, 0.43), (2.0, 0.52), (1.5, 0.62),
-      (1.28, 0.66), (0.9, 0.72), (0.55, 0.75), (0.25, 0.70), (-0.3, 0.66), (-1.0, 0.76), (-2.0, 0.98),
+      (1.28, 0.66), (0.9, 0.72), (0.55, 0.75), (0.25, 0.74), (-0.3, 0.74), (-1.0, 0.80), (-2.0, 0.98),
       (-3.0, 1.22), (-5.0, 1.62), (-7.5, 2.05)]
 MOUTH = [px(*p) for p in [(884, 492), (940, 494), (1000, 502), (1100, 528), (1250, 580), (1350, 616),
                           (1450, 650), (1540, 672), (1620, 686), (1690, 690), (1716, 676)]]
@@ -126,14 +126,15 @@ DARKBLOB = [(0.1, 0.75, 0.40), (-0.75, 0.55, 0.45), (-1.5, 0.15, 0.5), (-0.3, -0
             (-2.2, -0.6, 0.6), (2.9, 0.55, 0.2), (0.75, 1.0, 0.3)]
 
 
-def build_body(M=220):
+def build_body(M=320, seed=11):
     xs = stations()
     N = len(xs)
     zt, zb, hw = ztop(xs), zbot(xs), hwid(xs)
     # kleine Abrundung der Spitze
-    head = sstep(-0.2, 0.6, xs)                     # 1 = Kopf, 0 = Hals
+    head = sstep(-1.1, 0.9, xs)                     # 1 = Kopf, 0 = Hals (weicher Übergang)
     zm = zb + (zt - zb) * (0.50 + 0.06 * head)
-    a = np.linspace(0, 2 * np.pi, M, endpoint=False)
+    t_ = np.linspace(0, 2 * np.pi, M, endpoint=False)
+    a = t_ - 0.30 * np.sin(2 * t_)                    # Ringpunkte an den Flanken verdichten
     c, s = np.cos(a), np.sin(a)
     pt = 2.25 + 0.95 * head                           # kantiges Schädeldach
     pb = 2.25 + 0.15 * head
@@ -174,27 +175,64 @@ def build_body(M=220):
     crease += gauss(dm, 0.022)
     mouth_attr = gauss(dm, 0.016) * side
 
-    # Auge: Höhle + Lidring
-    de = np.linalg.norm(P2 - np.array(EYE), axis=1)
-    disp += -0.115 * gauss(de, 0.185) + 0.075 * gauss(de - 0.175, 0.050) + 0.02 * gauss(de - 0.30, 0.07)
-    # Brauenwulst, Jochbein, Unterkieferkante
+    # Auge: kleine Höhle, mandelförmige Lider (vorn tiefer = grimmiger Blick), Überaugenwulst
+    E = np.array(EYE)
+    de = np.linalg.norm(P2 - E, axis=1)
+    disp += -0.100 * gauss(de, 0.125)
+    lid_up = [(-0.21, 0.035), (-0.12, 0.092), (0.0, 0.105), (0.11, 0.070), (0.20, -0.005)]
+    lid_lo = [(-0.20, 0.0), (-0.09, -0.078), (0.03, -0.092), (0.14, -0.066), (0.21, -0.02)]
+    d_up = dist_poly(P2, _dense([(E[0] + x, E[1] + z) for x, z in lid_up], 6))
+    d_lo = dist_poly(P2, _dense([(E[0] + x, E[1] + z) for x, z in lid_lo], 6))
+    disp += 0.082 * gauss(d_up, 0.040) + 0.055 * gauss(d_lo, 0.038)
+    supra = [(E[0] - 0.36, E[1] + 0.13), (E[0] - 0.1, E[1] + 0.225), (E[0] + 0.2, E[1] + 0.20), (E[0] + 0.48, E[1] + 0.07)]
+    disp += 0.070 * gauss(dist_poly(P2, _dense(supra, 6)), 0.075)
+    disp += -0.030 * gauss(np.linalg.norm(P2 - (E + [0.05, -0.2]), axis=1), 0.12)       # Tränensack-Mulde
+    # Schädel-Landmarken
     disp += 0.105 * gauss(dist_poly(P2, BROW), 0.115)
-    disp += -0.040 * gauss(dist_poly(P2, PREORB), 0.15)
-    disp += 0.050 * gauss(dist_poly(P2, CHEEK), 0.12)
-    disp += 0.030 * gauss(dist_poly(P2, JAWLOW), 0.11)
-    disp += 0.065 * gauss(np.linalg.norm(P2 - np.array([0.66, 0.02]), axis=1), 0.36)   # Kiefermuskel
-    disp += 0.050 * gauss(np.linalg.norm(P2 - np.array([0.78, 0.98]), axis=1), 0.26)   # Schläfe
-    # Nasenloch
-    dn = np.linalg.norm((P2 - np.array(NOSTRIL)) * np.array([0.6, 1.25]), axis=1)
-    disp += -0.075 * gauss(dn, 0.040) + 0.030 * gauss(dn - 0.085, 0.045)
-    crease += gauss(dn, 0.04)
-    # Hals-/Nackenfalten
+    disp += -0.058 * gauss(dist_poly(P2, PREORB), 0.15)                                 # Antorbital-Mulde
+    disp += 0.055 * gauss(dist_poly(P2, CHEEK), 0.10)                                   # Jochbein
+    disp += 0.034 * gauss(dist_poly(P2, JAWLOW), 0.10)
+    disp += 0.060 * gauss(np.linalg.norm(P2 - np.array([0.66, 0.02]), axis=1), 0.34)    # Kiefermuskel
+    disp += 0.050 * gauss(dist_poly(P2, [(1.02, 1.16), (0.97, 0.88), (0.90, 0.62)]), 0.07)   # Postorbital-Spange
+    disp += -0.050 * gauss(np.linalg.norm(P2 - np.array([0.70, 0.86]), axis=1), 0.17)   # Schläfengrube
+    disp += 0.050 * gauss(np.linalg.norm(P2 - np.array([0.50, 0.40]), axis=1), 0.13)    # Kiefergelenk
+    disp += -0.028 * gauss(np.linalg.norm(P2 - np.array([1.35, -0.14]), axis=1), 0.28)  # Unterkiefer-Fenster
+    disp += 0.032 * gauss(dist_poly(P2, [(2.30, 0.96), (2.70, 0.76), (3.05, 0.55)]), 0.07)   # Nasenkante
+    disp += 0.030 * gauss(np.linalg.norm(P2 - np.array([3.05, -0.20]), axis=1), 0.14)   # Kinn
+    # Nasenloch: schmaler Schlitz, kaum Rand
+    dn = np.linalg.norm((P2 - np.array(NOSTRIL)) * np.array([1.5, 0.75]), axis=1)
+    disp += -0.060 * gauss(dn, 0.030) + 0.014 * gauss(dn - 0.07, 0.04)
+    crease += gauss(dn, 0.03)
+    # Hals-/Nackenfalten (große) + viele feine, unregelmäßige Hautfalten
     for poly, amp in FOLDS:
         df = dist_poly(P2, _dense(poly, 8))
-        disp += -amp * gauss(df, 0.06) + amp * 0.6 * gauss(df - 0.16, 0.12)
-        crease += 0.5 * gauss(df, 0.045) * amp / 0.04
+        disp += -amp * 0.6 * gauss(df, 0.05) + amp * 0.5 * gauss(df - 0.15, 0.12)
+        crease += 0.35 * gauss(df, 0.04) * amp / 0.04
+    rng = np.random.default_rng(seed)
+    for k in range(30):
+        x0 = rng.uniform(-6.8, 0.25)
+        zt0, zb0 = float(ztop(x0)), float(zbot(x0))
+        z1 = zt0 - rng.uniform(0.05, 0.5) * (zt0 - zb0); z0 = z1 - rng.uniform(0.25, 0.6) * (zt0 - zb0)
+        ph, tilt, wob = rng.uniform(0, 6.28), rng.uniform(-0.25, 0.25), rng.uniform(0.03, 0.10)
+        zz = np.linspace(z0, z1, 9)
+        poly = [(x0 + tilt * (z - z0) + wob * math.sin(3.0 * z + ph), z) for z in zz]
+        df = dist_poly(P2, _dense(poly, 4))
+        amp = rng.uniform(0.006, 0.016)
+        disp += -amp * gauss(df, 0.028) + amp * 0.6 * gauss(df - 0.07, 0.05)
+        crease += 0.25 * gauss(df, 0.025)
+    # unregelmäßige Beulen/Dellen, damit keine Fläche „glatt" bleibt
+    for k in range(420):
+        bx = rng.uniform(-7.0, 3.35); bz = rng.uniform(float(zbot(bx)), float(ztop(bx)))
+        r = rng.uniform(0.05, 0.20)
+        disp += rng.uniform(-1, 1) * 0.085 * r * gauss(np.linalg.norm(P2 - np.array([bx, bz]), axis=1), r)
     disp *= side
     Vf = V.reshape(-1, 3) + Nrm.reshape(-1, 3) * disp[:, None]
+    for (bx, by, r, amp) in ((2.30, 0.16, 0.115, 0.17), (2.03, 0.20, 0.125, 0.19), (1.74, 0.30, 0.12, 0.12),
+                             (1.38, 0.42, 0.13, 0.07), (0.95, 0.40, 0.14, 0.06)):
+        for sg in (-1, 1):
+            c3 = np.array([bx, sg * by, float(ztop(bx))])
+            w = gauss(np.linalg.norm(Vf - c3, axis=1), r)
+            Vf = Vf + (Nrm.reshape(-1, 3) * 0.5 + np.array([0, 0, 0.5])) * (amp * w)[:, None]
 
     # ---- Attribute (Farb-/Detailmasken) -----------------------------------
     u = (P2[:, 1] - np.repeat(zb, M)) / (np.repeat(zt - zb, M) + 1e-9)
@@ -208,7 +246,15 @@ def build_body(M=220):
     for (bx, bz, r) in ORANGE:
         orange += gauss(np.linalg.norm(P2 - np.array([bx, bz]), axis=1), r)
     fine = np.clip(gauss(de, 0.36) + gauss(dm, 0.10) * 0.8 + gauss(dn, 0.2) * 0.8, 0, 1)
+    mdd = _dense(MOUTH, 6)
+    cum = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(mdd, axis=0), axis=1))])
+    near = np.zeros(len(P2), dtype=int)
+    for i0 in range(0, len(P2), 20000):
+        blk = P2[i0:i0 + 20000]
+        near[i0:i0 + 20000] = np.argmin(np.linalg.norm(blk[:, None, :] - mdd[None, :, :], axis=2), axis=1)
     attrs = {
+        'mouthd': np.where(inrange > 0.5, dm, 9.0) + (1 - side) * 9.0, 'mouthu': cum[near],
+        'mouths': np.where(above, 1.0, 0.0),
         'dark': np.clip(dark, 0, 1), 'orange': np.clip(orange, 0, 1), 'fine': fine,
         'crease': np.clip(crease, 0, 1) * side, 'mouth': mouth_attr, 'belly': sstep(0.30, 0.0, u),
         'eyed': de,
@@ -296,12 +342,6 @@ def build_horns(S, seed=4):
     tipp = px(1590, 272)
     add(b - np.array([0, 0, 0.03]), (0.215, 0, -0.05), (0, 0.115, 0), (tipp[0], 0, tipp[1]),
         nseg=18, nring=20, power=0.80, bend=(-0.035, 0, 0.0))
-    # Brauen-Höcker (paarig)
-    for sg in (-1, 1):
-        for (X, yo, h, r) in ((2.30, 0.10, 0.15, 0.15), (2.02, 0.13, 0.16, 0.16), (1.72, 0.22, 0.10, 0.15)):
-            b, n = S.top(X, sg * yo)
-            d = (n + np.array([0, 0, 1.2])); d /= np.linalg.norm(d)
-            add(b - d * 0.03, (r, 0, 0), (0, r * 0.8, 0), b + d * h, nseg=8, nring=14, power=0.5, tip_r=0.12)
     # Rückendornen (Mittellinie + je eine seitliche Reihe)
     X = 0.37; i = 0
     while X > -7.0:

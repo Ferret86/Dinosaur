@@ -227,7 +227,10 @@ def mat_skin(stage):
         c = nb._sep(nb.voronoi(pw, scale, 'F1', 0.82).outputs['Color']).outputs['X']
         return e, c
     eF, cF = layer(60.0)
-    eM, cM = layer(27.0)
+    eM1, cM1 = layer(27.0)
+    eM2, cM2 = layer(41.0)
+    szn = nb.maprange(nb.noise(P, 2.2, 2.0, 0.5).outputs['Fac'], 0.42, 0.60, 0.0, 1.0)
+    eM = nb.lerp(szn, eM1, eM2); cM = nb.lerp(szn, cM1, cM2)
     eB, cB = layer(16.0)
     edge = nb.lerp(fine, nb.lerp(neck, eM, eB), eF)
     cell = nb.lerp(fine, nb.lerp(neck, cM, cB), cF)
@@ -240,9 +243,34 @@ def mat_skin(stage):
                   nb.math('MULTIPLY', nb.lerp(neck, 0.35, 1.0), nb.math('SUBTRACT', 1.0, fine)))
     micro = nb.noise(P, 160.0, 3.0, 0.6).outputs['Fac']
     h = nb.math('MULTIPLY', dome, nb.math('ADD', 0.72, nb.math('MULTIPLY', cell, 0.5)))
-    amp = nb.lerp(fine, nb.lerp(neck, 0.010, 0.017), 0.0045)
+    amp = nb.lerp(fine, nb.lerp(neck, 0.015, 0.026), 0.006)
     hw = nb.math('ADD', nb.math('MULTIPLY', h, amp), nb.math('MULTIPLY', tub, 0.030))
-    hw = nb.math('ADD', hw, nb.math('MULTIPLY', micro, 0.0012))
+    hw = nb.math('ADD', hw, nb.math('MULTIPLY', micro, 0.0016))
+    # --- Lippenschuppen: zwei Reihen rechteckiger Schilde entlang des Maulspalts
+    md, mu = attr('mouthd'), attr('mouthu')
+    jn = nb.noise(P, 16.0, 2.0, 0.5)
+    jc = nb._sep(jn.outputs['Color'])
+    mu = nb.math('ADD', mu, nb.math('MULTIPLY', nb.math('SUBTRACT', jc.outputs['X'], 0.5), 0.07))
+    md = nb.math('ADD', md, nb.math('MULTIPLY', nb.math('SUBTRACT', jc.outputs['Y'], 0.5), 0.030))
+
+    def lab_row(d0, d1, pitch, shift):
+        band = nb.math('MULTIPLY', nb.maprange(md, d0, d0 + 0.014, 0.0, 1.0), nb.maprange(md, d1, d1 - 0.014, 0.0, 1.0))
+        f = nb.math('FRACT', nb.math('ADD', nb.math('DIVIDE', mu, pitch), shift))
+        g = nb.math('MINIMUM', f, nb.math('SUBTRACT', 1.0, f))
+        return nb.math('MULTIPLY', band, nb.maprange(g, 0.0, 0.30, 0.0, 1.0))
+    lab = nb.math('MAXIMUM', lab_row(0.014, 0.075, 0.060, 0.0), lab_row(0.077, 0.125, 0.048, 0.37))
+    labmask = nb.maprange(md, 0.150, 0.110, 0.0, 0.75)
+    hw = nb.lerp(labmask, hw, nb.math('MULTIPLY', lab, 0.012))
+    # --- feine konzentrische Fältchen ums Auge
+    ed = attr('eyed')
+    ringm = nb.math('MULTIPLY', nb.maprange(ed, 0.50, 0.24, 0.0, 1.0), nb.maprange(ed, 0.10, 0.15, 0.0, 1.0))
+    rings = nb.math('MULTIPLY', nb.math('ADD', 0.5, nb.math('MULTIPLY', nb.math('SINE', nb.math('MULTIPLY',
+                    nb.math('ADD', ed, nb.math('MULTIPLY', nb.noise(P, 9.0, 2.0, 0.5).outputs['Fac'], 0.05)), 120.0)), 0.5)), ringm)
+    hw = nb.math('ADD', hw, nb.math('MULTIPLY', rings, 0.0055))
+    # --- mittlere Frequenzen: unruhige, „lebendige" Haut statt glatter Flächen
+    mid1 = nb.math('SUBTRACT', nb.noise(P, 3.5, 4.0, 0.6).outputs['Fac'], 0.5)
+    mid2 = nb.math('SUBTRACT', nb.noise(P, 11.0, 3.0, 0.6).outputs['Fac'], 0.5)
+    hw = nb.math('ADD', hw, nb.math('ADD', nb.math('MULTIPLY', mid1, 0.035), nb.math('MULTIPLY', mid2, 0.012)))
 
     # ---- Farbe -------------------------------------------------------------
     low = nb.noise(P, 1.6, 4.0, 0.6).outputs['Fac']
@@ -263,6 +291,15 @@ def mat_skin(stage):
     base = nb.mixc(1.0, base, gray.outputs[0], 'MULTIPLY')
     crev = nb.ramp(edge, [(0.0, (0.30, 0.28, 0.26, 1)), (0.075, (1, 1, 1, 1))]).outputs['Color']
     base = nb.mixc(1.0, base, crev, 'MULTIPLY')
+    # abgewetzte, hellere Schuppenkuppen + Schmutz in den Fugen + Lippenschuppen-Fugen
+    worn = nb.math('MULTIPLY', nb.math('MULTIPLY', dome, nb.noise(P, 14.0, 3.0, 0.6).outputs['Fac']), 0.30)
+    base = nb.mixc(worn, base, lin('#c9bd9f'))
+    labc = nb.lerp(labmask, 1.0, nb.math('ADD', 0.50, nb.math('MULTIPLY', lab, 0.42)))
+    gl = nb.node('ShaderNodeCombineColor')
+    for ch in ('Red', 'Green', 'Blue'):
+        nb.put(gl.inputs[ch], labc)
+    base = nb.mixc(1.0, base, gl.outputs[0], 'MULTIPLY')
+    base = nb.mixc(nb.math('MULTIPLY', rings, 0.25), base, lin('#15120f'))
     base = nb.mixc(nb.math('MULTIPLY', attr('crease'), 0.55), base, lin('#1c1815'))
     base = nb.mixc(attr('mouth'), base, lin('#5a2a2c'))
 
@@ -275,11 +312,11 @@ def mat_skin(stage):
         mp = nb.node('ShaderNodeMapping')
         nb.put(mp.inputs['Scale'], (22.0, 22.0, 2.4)); nb.put(mp.inputs['Vector'], P)
         wet = nb.maprange(nb.noise(mp.outputs[0], 1.0, 3.0, 0.5).outputs['Fac'], 0.45, 0.62, 0.0, 1.0)
-        r_top = nb.lerp(nb.maprange(edge, 0.02, 0.16, 0.0, 1.0), 0.70, 0.36)
+        r_top = nb.lerp(nb.maprange(edge, 0.02, 0.16, 0.0, 1.0), 0.80, 0.46)
         rough = nb.math('MULTIPLY', r_top, nb.lerp(wet, 1.0, 0.5))
         rough = nb.math('MULTIPLY', rough, nb.lerp(drop, 1.0, 0.1))
         nb.ins(bs, Subsurface_Weight=0.06, Subsurface_Scale=0.05, Specular_IOR_Level=0.5,
-               Coat_Weight=0.18, Coat_Roughness=0.08)
+               Coat_Weight=0.06, Coat_Roughness=0.12)
         bs.inputs['Subsurface Radius'].default_value = (1.0, 0.45, 0.25)
     nb.ins(bs, Base_Color=base, Roughness=rough)
     dn = nb.node('ShaderNodeDisplacement')
@@ -308,8 +345,8 @@ def mat_horn(stage):
         return m
     at = nb.node('ShaderNodeAttribute', attribute_name='tpos')
     tc = nb.node('ShaderNodeTexCoord')
-    base = nb.ramp(at.outputs['Fac'], [(0.0, lin('#2f2923')), (0.35, lin('#7d6c52')), (0.8, lin('#c4b490')),
-                                       (1.0, lin('#e2d6b8'))]).outputs['Color']
+    base = nb.ramp(at.outputs['Fac'], [(0.0, lin('#2a2622')), (0.30, lin('#5e5446')), (0.75, lin('#a3957a')),
+                                       (1.0, lin('#cfc4a8'))]).outputs['Color']
     mp = nb.node('ShaderNodeMapping')
     nb.put(mp.inputs['Scale'], (60.0, 60.0, 9.0)); nb.put(mp.inputs['Vector'], tc.outputs['Object'])
     rid = nb.noise(mp.outputs[0], 1.0, 4.0, 0.6).outputs['Fac']
@@ -321,7 +358,15 @@ def mat_horn(stage):
     bump = nb.node('ShaderNodeBump')
     nb.put(bump.inputs['Height'], rid)
     bump.inputs['Distance'].default_value = 0.02
-    nb.ins(bs, Base_Color=base, Roughness=0.5 if stage < 4 else 0.38)
+    dn = nb.node('ShaderNodeDisplacement')
+    nb.put(dn.inputs['Height'], nb.math('MULTIPLY', nb.math('SUBTRACT', rid, 0.5), nb.lerp(at.outputs['Fac'], 0.030, 0.004)))
+    dn.inputs['Midlevel'].default_value = 0.0
+    nb.nt.links.new(dn.outputs[0], out.inputs['Displacement'])
+    try:
+        m.displacement_method = 'BOTH'
+    except Exception:
+        pass
+    nb.ins(bs, Base_Color=base, Roughness=0.62 if stage < 4 else 0.5)
     nb.nt.links.new(bump.outputs['Normal'], bs.inputs['Normal'])
     if stage >= 4:
         nb.ins(bs, Coat_Weight=0.2, Coat_Roughness=0.08)
@@ -362,7 +407,7 @@ def mat_eye(stage):
     nb.ins(bs, Base_Color=col, Roughness=0.12 if stage >= 4 else 0.4)
     emit_amt = nb.math('MULTIPLY', in_iris, nb.math('SUBTRACT', 1.0, pupil))
     nb.put(bs.inputs['Emission Color'], iris)
-    nb.put(bs.inputs['Emission Strength'], nb.math('MULTIPLY', emit_amt, 0.55))
+    nb.put(bs.inputs['Emission Strength'], nb.math('MULTIPLY', emit_amt, 0.30))
     nb.ins(bs, Coat_Weight=1.0 if stage >= 4 else 0.0, Coat_Roughness=0.01)
     return m
 
@@ -503,7 +548,7 @@ def main(argv):
 
     # ---- Hörner, Brauen-Höcker, Rückendornen, Hals-Höcker
     HV, HF, HT = G.build_horns(S)
-    horns = new_object('Horns', HV, HF, horn, subsurf=(1, 2), attr={'tpos': HT})
+    horns = new_object('Horns', HV, HF, horn, subsurf=(1, 3), attr={'tpos': HT})
 
     # ---- Augen
     pe = None
@@ -520,7 +565,7 @@ def main(argv):
             p_.use_smooth = True
         eye.data.materials.append(eyem)
         sc.collection.objects.link(eye)
-        eye.location = pp - nn * 0.060
+        eye.location = pp - nn * 0.085
         eye.rotation_euler = dirv.to_track_quat('-Y', 'Z').to_euler()
 
     # ---- Maulspalt (dunkle Linie in der modellierten Rille) + Nasenlöcher
@@ -555,6 +600,7 @@ def main(argv):
         add_light('POINT', lamp, 5200, (1.0, 0.58, 0.24), 0.25, name='StreetLamp')
         add_light('AREA', (7.5, -1.0, 2.4), 1100, (0.28, 0.48, 1.0), 2.0, target=(1.2, 0, 0.8), name='BlueWindow')
         add_light('AREA', (3.5, 5.5, 4.5), 1500, (0.30, 0.50, 1.0), 2.5, target=(0.5, 0, 0.8), name='BlueRim')
+        add_light('AREA', (3.0, -9.0, 1.6), 260, (1.0, 0.82, 0.62), 3.0, target=(1.3, 0, 0.8), name='FaceFill')
         add_light('AREA', (-7.5, 3.0, 2.0), 120, (0.35, 0.5, 0.9), 4.0, target=(0, 0, 0.4), name='Fill')
 
     if stage >= 7 and a.rain > 0:
