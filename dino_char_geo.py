@@ -12,20 +12,22 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dino_geo as G
 
-GROUND = -12.56
-HIPX = -13.0
-TAILX = -30.5
+GROUND = -11.95
+HIPX = -10.6
+TAILX = -24.5
 
 
 def enable_full_body(head_step=0.012):
     """Profilkurven bis zur Schwanzspitze verlängern (verändert dino_geo global)."""
-    G.TOP[-3:] = [(-3.0, 0.28), (-4.5, 0.02), (-6.0, -0.18), (-8.0, -0.30), (-11.0, -0.22), (-13.5, -0.30),
-                  (-16.0, -0.75), (-20.0, -1.40), (-25.0, -2.20), (-29.0, -2.80), (-30.7, -3.05)]
-    G.BOT[-4:] = [(-1.2, -1.90), (-2.2, -2.45), (-3.5, -2.90), (-5.0, -3.40), (-6.5, -4.60), (-8.0, -5.70),
-                  (-10.5, -6.30), (-12.5, -6.00), (-14.0, -5.00), (-16.0, -3.95), (-20.0, -3.20),
-                  (-25.0, -3.10), (-29.0, -3.15), (-30.7, -3.20)]
-    G.HW[-3:] = [(-3.0, 1.18), (-5.0, 1.42), (-7.5, 2.10), (-10.0, 2.60), (-12.5, 2.50), (-14.5, 1.95),
-                 (-17.0, 1.35), (-21.0, 0.85), (-26.0, 0.42), (-29.5, 0.14), (-30.7, 0.03)]
+    # Raubsaurier-Proportionen: Schädel ~1/8 der Länge, tiefer schmaler Brustkorb, Hüfte als
+    # höchster Punkt des Rückens, Bauch steigt zum Becken an, kräftige tiefe Schwanzwurzel.
+    G.TOP[-3:] = [(-3.0, 0.26), (-4.2, -0.05), (-5.5, -0.42), (-7.0, -0.50), (-9.0, -0.28), (-10.6, -0.15),
+                  (-12.2, -0.42), (-14.5, -0.95), (-17.5, -1.60), (-21.0, -2.15), (-24.7, -2.50)]
+    G.BOT[-4:] = [(-1.2, -1.90), (-2.2, -2.50), (-3.3, -3.05), (-4.4, -4.10), (-5.6, -5.50), (-7.0, -6.25),
+                  (-8.4, -6.00), (-9.6, -5.40), (-10.6, -5.15), (-11.6, -4.60), (-12.8, -3.98), (-14.5, -3.52),
+                  (-17.5, -3.15), (-21.0, -2.90), (-24.7, -2.72)]
+    G.HW[-3:] = [(-3.0, 1.15), (-4.4, 1.45), (-5.6, 1.78), (-7.2, 1.98), (-9.0, 1.92), (-10.6, 1.78),
+                 (-12.2, 1.52), (-14.0, 1.22), (-17.0, 0.82), (-20.5, 0.45), (-23.5, 0.15), (-24.7, 0.03)]
     G._T = G._dense(G.TOP); G._B = G._dense(G.BOT)
     G._Ts = G._T[np.argsort(G._T[:, 0])]; G._Bs = G._B[np.argsort(G._B[:, 0])]
 
@@ -36,7 +38,7 @@ def enable_full_body(head_step=0.012):
             x -= head_step; xs.append(x)
         step = head_step
         while x > TAILX:
-            step = min(step * 1.05, 0.26); x -= step; xs.append(x)
+            step = min(step * 1.05, 0.20); x -= step; xs.append(x)
         return np.array(xs)
     G.stations = stations
 
@@ -46,26 +48,25 @@ def zmid(X):
 
 
 # ---- Skelett ---------------------------------------------------------------
-SPINE_X = [TAILX, -27.8, -25.0, -22.0, -19.0, -16.0, HIPX, -10.5, -8.0, -5.2, -2.6, -0.2, 3.3]
-SPINE_NAMES = ['tail6', 'tail5', 'tail4', 'tail3', 'tail2', 'tail1', 'spine1', 'spine2', 'neck1', 'neck2',
-               'neck3', 'head']
+SPINE_X = [TAILX, -22.0, -19.6, -17.2, -14.9, -12.7, HIPX, -8.4, -6.2, -4.3, -2.3, -0.2, 3.3]
+SPINE_NAMES = ['tail6', 'tail5', 'tail4', 'tail3', 'tail2', 'tail1', 'spine1', 'spine2', 'chest', 'neck1',
+               'neck2', 'head']
 
 
 def leg_pts(sg):
     """Kontrollpunkte (x, y, z, r_vorn_hinten, r_seitlich) des Beins."""
-    raw = [(-13.0, 1.70, -2.3, 2.45, 1.05), (-12.3, 2.00, -4.2, 2.10, 1.05),
-           (-11.6, 2.10, -5.6, 1.50, 0.90), (-11.3, 2.10, -6.4, 1.15, 0.78),
-           (-11.9, 2.07, -7.4, 1.10, 0.74), (-12.7, 2.03, -8.5, 0.76, 0.58),
-           (-13.3, 2.00, -9.4, 0.53, 0.47), (-13.0, 2.00, -10.3, 0.45, 0.45),
-           (-12.55, 2.00, -11.05, 0.53, 0.62), (-12.35, 2.00, -11.30, 0.42, 0.58)]
-    k = 1.10
-    return [(x, sg * y, -2.3 + (z + 2.3) * k, a * 1.08, b * 1.08) for (x, y, z, a, b) in raw]
+    raw = [(-10.7, 0.95, -1.15, 1.30, 0.55), (-10.6, 1.30, -2.3, 2.55, 1.12), (-9.8, 1.62, -4.0, 2.30, 1.18),
+           (-9.0, 1.78, -5.2, 1.65, 1.00), (-8.5, 1.80, -6.0, 1.20, 0.86),
+           (-9.0, 1.78, -6.9, 1.25, 0.84), (-9.9, 1.72, -8.0, 0.88, 0.66),
+           (-10.9, 1.68, -9.3, 0.55, 0.50), (-10.55, 1.68, -10.3, 0.46, 0.46),
+           (-10.0, 1.68, -11.25, 0.56, 0.66), (-9.8, 1.68, -11.5, 0.44, 0.60)]
+    return [(x, sg * y, z, a, b) for (x, y, z, a, b) in raw]
 
 
 def arm_pts(sg):
-    return [(-7.7, sg * 1.70, -3.7, 0.70, 0.58), (-8.2, sg * 1.95, -4.5, 0.57, 0.48),
-            (-8.75, sg * 2.08, -5.4, 0.43, 0.39), (-8.3, sg * 2.06, -5.9, 0.36, 0.32),
-            (-7.75, sg * 2.02, -6.3, 0.30, 0.27), (-7.45, sg * 2.00, -6.52, 0.30, 0.30)]
+    return [(-5.5, sg * 1.45, -4.3, 0.72, 0.60), (-5.95, sg * 1.70, -5.0, 0.60, 0.50),
+            (-6.4, sg * 1.80, -5.75, 0.45, 0.40), (-6.0, sg * 1.78, -6.2, 0.37, 0.33),
+            (-5.5, sg * 1.75, -6.6, 0.30, 0.27), (-5.2, sg * 1.73, -6.82, 0.30, 0.30)]
 
 
 def joints():
@@ -81,14 +82,14 @@ def joints():
         J[SPINE_NAMES[k]] = (P(SPINE_X[k + 1]), P(SPINE_X[k]), par); par = SPINE_NAMES[k]
     for sg, sd in ((1, 'L'), (-1, 'R')):
         L = np.array(leg_pts(sg))[:, :3]
-        hip, knee, ankle, ball = L[0] + [0, 0, -0.2], L[3], L[6], L[8]
+        hip, knee, ankle, ball = L[1] + [0, 0, -0.2], L[4], L[7], L[9]
         toe = ball + [2.3, 0, -0.35]
         J['thigh.' + sd] = (hip, knee, 'root')
         J['shin.' + sd] = (knee, ankle, 'thigh.' + sd)
         J['foot.' + sd] = (ankle, ball, 'shin.' + sd)
         J['toes.' + sd] = (ball, toe, 'foot.' + sd)
         A = np.array(arm_pts(sg))[:, :3]
-        J['upperarm.' + sd] = (A[0], A[2], 'spine2')
+        J['upperarm.' + sd] = (A[0], A[2], 'chest')
         J['forearm.' + sd] = (A[2], A[4], 'upperarm.' + sd)
         J['hand.' + sd] = (A[4], A[4] + (A[5] - A[4]) * 3.0, 'forearm.' + sd)
     return J
@@ -230,14 +231,14 @@ def build_limbs(P):
         ctrl = leg_pts(sg)
         V, F, t, FUV = tube(ctrl, nring=36, dens=12)
         n = len(ctrl) - 1
-        W = chain_weights(t, [3 / n, 6 / n, 8.4 / n], ['thigh.' + sd, 'shin.' + sd, 'foot.' + sd, 'toes.' + sd], 0.06)
+        W = chain_weights(t, [4 / n, 7 / n, 9.4 / n], ['thigh.' + sd, 'shin.' + sd, 'foot.' + sd, 'toes.' + sd], 0.06)
         a = dict(skin_attr)
         a['dark'] = np.clip(0.45 * G.sstep(0.55, 1.0, t) + 0.55 * G.sstep(0.25, 0.9, np.sin(t * 34.0 + 0.8 * np.sin(V[:, 0] * 2.0))) * G.sstep(0.05, 0.3, t), 0, 1)
         a['orange'] = 0.5 * G.gauss(t - 0.30, 0.12)
         a['fine'] = 0.5 * G.sstep(0.6, 1.0, t)
         a['belly'] = 0.0
         P.add(V, F, FUV, W, SKIN, 2.2, 9.0, **a)
-        ball = np.array(ctrl[8][:3])
+        ball = np.array(ctrl[9][:3])
         # Zehen (3 nach vorn, 1 kleine Afterzehe) + Krallen
         for (yo, ln, r0, ang) in ((0.0, 2.35, 0.36, 0.0), (0.62, 1.90, 0.31, 0.42), (-0.62, 1.90, 0.31, -0.42)):
             d = np.array([math.cos(ang), sg * math.sin(ang) if False else math.sin(ang), 0.0])
@@ -253,7 +254,7 @@ def build_limbs(P):
                  tipb + d * 0.80 + [0, 0, -0.26], {'toes.' + sd: 1.0}, 1.6, size=1.6, nseg=8, nring=12, power=0.8,
                  bend=(0, 0, 0.14), embed=0.4)
         # Afterzehe (innen, hinten)
-        hb = np.array(ctrl[7][:3]) + [-0.15, -sg * 0.30, -0.2]
+        hb = np.array(ctrl[8][:3]) + [-0.15, -sg * 0.30, -0.2]
         d = np.array([-0.55, -sg * 0.55, -0.62]); d /= np.linalg.norm(d)
         pts = [tuple(hb) + (0.24, 0.24), tuple(hb + d * 0.45) + (0.19, 0.19)]
         V, F, t, FUV = tube(pts, nring=10, dens=4)
@@ -292,14 +293,14 @@ def build_spikes(P, S, seed=4):
          nseg=18, nring=20, power=0.80, bend=(-0.035, 0, 0.0))
     X = 0.37; i = 0
     while X > TAILX + 1.5:
-        f = min(1.0, (0.4 - X) / 5.0) * (1 - 0.72 * G.sstep(-14.0, -31.0, X))
+        f = min(1.0, (0.4 - X) / 5.0) * (1 - 0.72 * G.sstep(-9.0, -24.0, X))
         h = (0.10 + 0.04 * (i % 2) + 0.03 * rng.random()) * (1 + 1.3 * f) * rng.uniform(0.7, 1.35)
         r = 0.085 * (1 + 0.7 * f)
         b, n = S.top(X)
         w = Wx(X)
         cone(P, b - np.array([0, 0, 0.02]), (r * 1.15, 0, 0), (0, r * 0.75, 0), b + np.array([-0.04 - 0.35 * h, 0, h]),
              w, 1.3, nseg=9, nring=12, power=0.85, bend=(0.03, 0, 0.02))
-        if X > -15.0:
+        if X > -11.5:
             for sg in (-1, 1):
                 b2, n2 = S.top(X - 0.17, sg * (0.24 + 0.1 * f))
                 d = n2 + np.array([-0.5, 0, 0.5]); d /= np.linalg.norm(d)
@@ -308,8 +309,8 @@ def build_spikes(P, S, seed=4):
         X -= (0.31 + 0.06 * rng.random()) * (1 + 0.9 * f); i += 1
     knobs = [G.px(530, 430), G.px(590, 580), G.px(575, 405), G.px(390, 600), G.px(330, 715), G.px(185, 500),
              G.px(240, 440), G.px(700, 330), G.px(640, 300), G.px(470, 520), G.px(300, 560)]
-    for _ in range(70):
-        x = rng.uniform(-24.0, -2.0)
+    for _ in range(55):
+        x = rng.uniform(-16.0, -2.0)
         zt, zb = float(G.ztop(x)), float(G.zbot(x))
         knobs.append((x, zt - rng.uniform(0.08, 0.55) * (zt - zb)))
     for sg in (-1, 1):
@@ -333,7 +334,7 @@ def build_all(M=320):
     fb = G.sstep(-1.5, -4.5, X)
     wob = 0.6 * np.sin(Z * 1.3 + X * 0.35) + 0.35 * np.sin(Z * 3.1 + 1.7)
     band = G.sstep(0.15, 0.85, np.sin(X * 1.55 + wob))
-    reach = G.sstep(0.22, 0.75, u + 0.12 * np.sin(X * 2.3)) * (1 + 0.6 * G.sstep(-15.0, -24.0, X))
+    reach = G.sstep(0.22, 0.75, u + 0.12 * np.sin(X * 2.3)) * (1 + 0.6 * G.sstep(-11.0, -18.0, X))
     A['dark'] = np.clip(A['dark'] + fb * 0.85 * band * np.clip(reach, 0, 1), 0, 1)
     A['orange'] = np.clip(A['orange'] + fb * 0.55 * G.gauss(u - 0.42, 0.16) * (0.5 + 0.5 * np.sin(X * 0.9 + 1.0)) * (1 - band), 0, 1)
     S = G.Surface(info)

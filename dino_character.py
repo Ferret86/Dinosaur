@@ -245,9 +245,9 @@ def animate(arm):
             pose['tail%d' % k] = mul(rot('tail%d' % k, Z, (2.0 + 1.3 * k) * math.sin(ph - 0.55 * k)),
                                      rot('tail%d' % k, Y, 0.8 * math.sin(2 * ph - 0.4 * k)))
         pose['spine2'] = rot('spine2', Y, 0.7 * math.sin(2 * ph))
-        pose['neck1'] = mul(rot('neck1', Z, 3.0 * math.sin(ph + 0.4)), rot('neck1', Y, 1.5 * math.sin(2 * ph + 0.5)))
-        pose['neck2'] = rot('neck2', Z, 3.5 * math.sin(ph + 0.8))
-        pose['neck3'] = rot('neck3', Z, 3.5 * math.sin(ph + 1.1))
+        pose['chest'] = mul(rot('chest', Z, 3.0 * math.sin(ph + 0.4)), rot('chest', Y, 1.5 * math.sin(2 * ph + 0.5)))
+        pose['neck1'] = rot('neck1', Z, 3.5 * math.sin(ph + 0.8))
+        pose['neck2'] = rot('neck2', Z, 3.5 * math.sin(ph + 1.1))
         pose['head'] = mul(rot('head', Z, 5.0 * math.sin(ph + 1.5)), rot('head', X, 3.0 * math.sin(ph + 0.3)))
         for sd in 'LR':
             pose['forearm.' + sd] = rot('forearm.' + sd, Y, 5.0 * math.sin(2 * ph + (0 if sd == 'L' else 1.2)))
@@ -272,7 +272,7 @@ def animate(arm):
         pose['spine1'] = rot('spine1', Z, 3.0 * math.sin(ph))
         pose['spine2'] = rot('spine2', Z, 2.0 * math.sin(ph + 0.3))
         pose['neck1'] = mul(rot('neck1', Z, -2.5 * math.sin(ph + 0.3)), rot('neck1', Y, 2.0 * math.sin(2 * ph)))
-        pose['neck3'] = rot('neck3', Z, -2.0 * math.sin(ph + 0.6))
+        pose['neck2'] = rot('neck2', Z, -2.0 * math.sin(ph + 0.6))
         pose['head'] = mul(rot('head', Z, -2.5 * math.sin(ph + 0.9)), rot('head', Y, -2.0 * math.sin(2 * ph)))
         key(f, pose, (0, 0.16 * math.cos(2 * ph) - 0.10, 0))
     actions.append(act)
@@ -305,11 +305,11 @@ def set_action(arm, actions, name, frame):
 # Studio-Szene
 # --------------------------------------------------------------------------
 VIEWS = {
-    'side':   dict(loc=(-13.0, -78.0, -3.0), target=(-13.5, 0, -5.4), lens=75),
-    'front':  dict(loc=(38.0, -50.0, 1.0), target=(-9.0, 0, -5.2), lens=70),
-    'back':   dict(loc=(-62.0, -44.0, 4.0), target=(-15.0, 0, -5.6), lens=70),
+    'side':   dict(loc=(-10.5, -68.0, -3.0), target=(-10.5, 0, -5.4), lens=75),
+    'front':  dict(loc=(30.0, -44.0, 0.0), target=(-8.0, 0, -5.2), lens=70),
+    'back':   dict(loc=(-50.0, -38.0, 3.0), target=(-11.5, 0, -5.4), lens=70),
     'head':   dict(loc=(13.0, -17.0, 1.5), target=(0.6, 0, -0.2), lens=85),
-    'top':    dict(loc=(-13.0, -20.0, 70.0), target=(-14.0, 0, -5.0), lens=75),
+    'top':    dict(loc=(-9.0, -16.0, 55.0), target=(-9.0, 0, -4.0), lens=75),
 }
 
 
@@ -330,7 +330,7 @@ def studio(view, res, samples):
     key = tgt + side * 30 + right * 28 + Vector((0, 0, 34))
     B.add_light('AREA', key, 20000, (1.0, 0.97, 0.92), 14.0, target=tgt, name='Key')
     B.add_light('AREA', tgt + side * 30 - right * 34 + Vector((0, 0, 8)), 5000, (0.80, 0.88, 1.0), 20.0, target=tgt, name='Fill')
-    B.add_light('AREA', tgt - side * 34 + right * 6 + Vector((0, 0, 26)), 6000, (0.85, 0.92, 1.0), 12.0, target=tgt, name='Rim')
+    B.add_light('AREA', tgt - side * 34 + right * 6 + Vector((0, 0, 26)), 2500, (0.85, 0.92, 1.0), 12.0, target=tgt, name='Rim')
     cam = bpy.data.cameras.new('Cam'); cam.lens = v['lens']; cam.sensor_width = 36
     co = bpy.data.objects.new('Cam', cam); sc.collection.objects.link(co)
     co.location = loc
@@ -444,8 +444,8 @@ def bake_and_export(D, path, tex, eye_tex=512):
         for md in list(ob.modifiers):
             if md.type == 'SUBSURF':
                 ob.modifiers.remove(md)
-    s = 0.17                                    # ~6,2 m Gesamtlänge, Füße auf Z = 0
-    arm.scale = (s, s, s); arm.location = (13.0 * s, 0, -C.GROUND * s)
+    s = 0.22                                    # ~6,2 m Gesamtlänge, Füße auf Z = 0
+    arm.scale = (s, s, s); arm.location = (-C.HIPX * s, 0, -C.GROUND * s)
     for tr in arm.animation_data.nla_tracks:
         tr.mute = False
     bpy.context.view_layer.update()
